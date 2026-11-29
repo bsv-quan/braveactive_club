@@ -137,7 +137,14 @@ export function ActivitySlackSettings({ activityId }: { activityId: string }) {
           ))}
           <form className="activity-form" onSubmit={create}>
             <label htmlFor="slack-message">{t("club.detail.slack.message")}</label>
-            <textarea id="slack-message" name="message" rows={3} maxLength={1000} required />
+            <textarea
+              id="slack-message"
+              name="message"
+              rows={3}
+              maxLength={1000}
+              placeholder={t("club.detail.slack.messagePlaceholder")}
+              required
+            />
             <label htmlFor="slack-start">{t("club.detail.slack.startDate")}</label>
             <input id="slack-start" name="startDate" type="date" defaultValue={vietnamToday()} required />
             <label htmlFor="slack-time">{t("club.detail.slack.time")}</label>

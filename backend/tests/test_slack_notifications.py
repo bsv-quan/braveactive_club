@@ -117,8 +117,9 @@ async def test_scheduler_retries_pauses_and_sends_only_once(client, monkeypatch)
 
     monkeypatch.setattr(get_settings(), "slack_webhook_url", "https://hooks.slack.com/services/test/test/test")
     messages = []
+    sent_attachments = []
 
-    async def fail(_message):
+    async def fail(_message, *, attachments=None):
         raise httpx.ConnectError("unavailable")
 
     monkeypatch.setattr(slack, "_send_webhook", fail)
@@ -131,8 +132,9 @@ async def test_scheduler_retries_pauses_and_sends_only_once(client, monkeypatch)
         activity.approved = False
         await db.commit()
 
-    async def send(message):
+    async def send(message, *, attachments=None):
         messages.append(message)
+        sent_attachments.append(attachments)
         await asyncio.sleep(0.05)
 
     monkeypatch.setattr(slack, "_send_webhook", send)
@@ -146,8 +148,23 @@ async def test_scheduler_retries_pauses_and_sends_only_once(client, monkeypatch)
         await db.commit()
     await asyncio.gather(slack.run_due_slack_notifications(now), slack.run_due_slack_notifications(now))
     assert len(messages) == 1
-    assert "Cùng đăng ký" in messages[0] and ACTIVITY["title"] in messages[0]
-    assert f"/activities/{activity_id}" in messages[0] and "Asia/Ho_Chi_Minh" in messages[0]
+    # Top-level text is a concise 1-line lead so Slack does NOT duplicate card content above the attachment
+    assert "ĐANG MỞ ĐĂNG KÝ" in messages[0]
+    assert ACTIVITY["title"] not in messages[0]
+    assert sent_attachments[0] is not None
+    card = sent_attachments[0][0]
+    assert card["color"] == "#0066FF"
+    block_types = [b["type"] for b in card["blocks"]]
+    assert "header" in block_types and "actions" in block_types
+    header_block = next(b for b in card["blocks"] if b["type"] == "header")
+    assert ACTIVITY["title"] in header_block["text"]["text"]
+    assert any(
+        b["type"] == "section" and "Cùng đăng ký" in b.get("text", {}).get("text", "")
+        for b in card["blocks"]
+    )
+    cta = next(b for b in card["blocks"] if b["type"] == "actions")["elements"][0]
+    assert cta["style"] == "primary"
+    assert cta["url"].endswith(f"/activities/{activity_id}")
     async with SessionFactory() as db:
         schedule = await db.get(ActivitySlackSchedule, schedule_id)
         assert schedule.last_sent_at == now
@@ -155,7 +172,9 @@ async def test_scheduler_retries_pauses_and_sends_only_once(client, monkeypatch)
         assert schedule.next_attempt_at > now
         deliveries = (await db.scalars(select(ActivitySlackDelivery).where(ActivitySlackDelivery.schedule_id == schedule.id))).all()
         assert sorted(item.status for item in deliveries) == ["failed", "failed", "sent"]
-        assert next(item.message for item in deliveries if item.status == "sent") == messages[0]
+        sent_history = next(item.message for item in deliveries if item.status == "sent")
+        assert "Cùng đăng ký" in sent_history and ACTIVITY["title"] in sent_history
+        assert f"/activities/{activity_id}" in sent_history and "Asia/Ho_Chi_Minh" in sent_history
 
 
 async def test_admin_pause_resume_and_preserved_history(client, monkeypatch):
@@ -190,7 +209,7 @@ async def test_admin_pause_resume_and_preserved_history(client, monkeypatch):
         await db.commit()
     monkeypatch.setattr(get_settings(), "slack_webhook_url", "https://hooks.slack.com/services/test/test/test")
 
-    async def send(_message):
+    async def send(_message, *, attachments=None):
         return None
 
     monkeypatch.setattr(slack, "_send_webhook", send)

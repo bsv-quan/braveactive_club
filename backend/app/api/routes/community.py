@@ -63,7 +63,8 @@ from app.services.realtime import manager, publish, publish_to_user
 from app.db.session import SessionFactory
 from app.services.auth import get_user_by_session
 from app.core.security import hash_token
-from app.models import Feedback, Post
+from sqlalchemy import func, select
+from app.models import Feedback, Post, PostComment, PostLike
 from pydantic import BaseModel
 
 logger = logging.getLogger("app.community")
@@ -529,7 +530,19 @@ async def share_post_to_slack(
     post = await db.get(Post, post_id)
     if not post or post.hidden or not post.approved:
         raise AppError("Không tìm thấy bài đăng.", 404)
-    await slack_notifications.send_post_share_message(body.message)
+    like_count = int(
+        await db.scalar(select(func.count()).select_from(PostLike).where(PostLike.post_id == post.id)) or 0
+    )
+    comment_count = int(
+        await db.scalar(select(func.count()).select_from(PostComment).where(PostComment.post_id == post.id)) or 0
+    )
+    await slack_notifications.send_post_share_message(
+        body.message,
+        post=post,
+        sharer_name=user.display_name,
+        like_count=like_count,
+        comment_count=comment_count,
+    )
     return MessageOut(message="Đã chia sẻ bài viết lên Slack.")
 
 
