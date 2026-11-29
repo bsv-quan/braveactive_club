@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Loader2, Send, X } from "lucide-react";
+import { Check, Copy, Loader2, Send, Sparkles, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Alert } from "@/components/ui/form-controls";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -8,6 +8,7 @@ import { useI18n } from "@/i18n/i18n-provider";
 import { ApiError, errorMessage } from "@/lib/api/client";
 import { communityApi, type CommunityPost } from "@/lib/api/community";
 import { copyToClipboard } from "@/lib/clipboard";
+import { extractEditorialArticle, isAiCommunityPost } from "@/lib/community-filters";
 
 const MAX_SLACK_MESSAGE_LENGTH = 2000;
 
@@ -18,10 +19,10 @@ type PostShareSlackDialogProps = {
   onClose: () => void;
 };
 
-function buildPostExcerpt(content: string, photoFallback: string): string {
-  const cleaned = content.replace(/\s+/g, " ").trim();
-  if (!cleaned) return photoFallback;
-  return cleaned.length > 260 ? `${cleaned.slice(0, 257).trimEnd()}…` : cleaned;
+function buildPostTeaser(text: string, fallback: string, maxLength = 210): string {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 1).trimEnd()}…` : cleaned;
 }
 
 /** Native modal dialog allowing members to compose and send a post share to the configured Slack webhook. */
@@ -41,15 +42,26 @@ export function PostShareSlackDialog({
       ? new URL(`/community/posts/${encodeURIComponent(post.id)}`, window.location.origin).toString()
       : `/community/posts/${encodeURIComponent(post.id)}`;
 
-  const excerpt = buildPostExcerpt(post.content, t("community.post.shareSlackPhotoFallback"));
+  const editorial = extractEditorialArticle(post.content, isAiCommunityPost(post));
+  const headline = (post.linkPreview?.title?.trim() || editorial.headline || "").trim();
+  const photoFallback = t("community.post.shareSlackPhotoFallback");
+  const excerpt = buildPostTeaser(
+    editorial.headline ? editorial.body : post.content,
+    photoFallback,
+  );
 
   const [message, setMessage] = useState(() =>
-    t("community.post.shareSlackDefaultTemplate", {
-      sharer: sharerName,
-      author: post.author.displayName,
-      excerpt,
-      url: postUrl,
-    }),
+    headline
+      ? t("community.post.shareSlackEditorialTemplate", {
+          sharer: sharerName,
+          headline,
+          excerpt,
+        })
+      : t("community.post.shareSlackDefaultTemplate", {
+          sharer: sharerName,
+          author: post.author.displayName,
+          excerpt,
+        }),
   );
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -155,7 +167,7 @@ export function PostShareSlackDialog({
       <div className="post-share-slack-preview">
         <UserAvatar name={post.author.displayName} avatarUrl={post.author.avatarUrl} size={30} />
         <div className="post-share-slack-preview-copy">
-          <strong>{post.author.displayName}</strong>
+          <strong>{headline || post.author.displayName}</strong>
           <p>{excerpt}</p>
         </div>
       </div>
@@ -171,7 +183,7 @@ export function PostShareSlackDialog({
           <textarea
             id={textareaId}
             autoFocus
-            rows={6}
+            rows={5}
             maxLength={MAX_SLACK_MESSAGE_LENGTH}
             value={message}
             placeholder={t("community.post.shareSlackPlaceholder")}
@@ -184,6 +196,10 @@ export function PostShareSlackDialog({
               }
             }}
           />
+          <p className="post-share-slack-card-hint">
+            <Sparkles size={13} aria-hidden="true" />
+            <span>{t("community.post.shareSlackCardHint")}</span>
+          </p>
         </div>
 
         {error ? <Alert tone="error">{error}</Alert> : null}

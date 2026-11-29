@@ -16,13 +16,72 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.permissions import can_manage
 from app.db.session import SessionFactory
-from app.models import Activity, ActivitySlackDelivery, ActivitySlackSchedule, User
+from app.models import Activity, ActivitySlackDelivery, ActivitySlackSchedule, Post, User
 from app.schemas.club import SlackScheduleInput
 from app.services.activities import get_activity_or_404
 
 logger = logging.getLogger("app.slack_notifications")
 VIETNAM_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 RETRY_DELAY = timedelta(minutes=5)
+BRAND_COLOR = "#0066FF"
+
+_VI_WEEKDAYS = (
+    "Thứ Hai",
+    "Thứ Ba",
+    "Thứ Tư",
+    "Thứ Năm",
+    "Thứ Sáu",
+    "Thứ Bảy",
+    "Chủ Nhật",
+)
+
+_ACTIVITY_CATEGORY_META: dict[str, tuple[str, str]] = {
+    "badminton": ("🏸", "CẦU LÔNG"),
+    "sport": ("⚽", "THỂ THAO"),
+    "entertainment": ("🎉", "GIẢI TRÍ"),
+    "charity": ("💚", "TỪ THIỆN"),
+    "other": ("⚡", "HOẠT ĐỘNG CLB"),
+}
+
+_POST_CATEGORY_META: dict[str, tuple[str, str]] = {
+    "culture": ("🎭", "Văn hoá"),
+    "society": ("🏛️", "Xã hội"),
+    "entertainment": ("🎬", "Giải trí"),
+    "lifestyle": ("🌿", "Đời sống"),
+    "sports": ("🏅", "Thể thao"),
+    "technology": ("💻", "Công nghệ"),
+}
+
+
+def _escape_mrkdwn(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _truncate(text: str, limit: int) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return f"{cleaned[: max(1, limit - 1)].rstrip()}…"
+
+
+def _quote_mrkdwn(text: str) -> str:
+    lines = [line.strip() for line in text.strip().splitlines()]
+    quoted = [f"> {_escape_mrkdwn(line)}" if line else ">" for line in lines]
+    return "\n".join(quoted)
+
+
+def _extract_post_headline(post: Post) -> str | None:
+    if post.link_title and post.link_title.strip():
+        return _truncate(post.link_title.strip(), 110)
+    lines = [line.strip() for line in (post.content or "").splitlines() if line.strip()]
+    if len(lines) >= 2 and len(lines[0]) <= 120:
+        return _truncate(lines[0], 110)
+    return None
+
+
+def _valid_button_url(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
 def webhook_configured() -> bool:
@@ -98,11 +157,18 @@ async def delete_schedule(db: AsyncSession, activity_id: uuid.UUID, schedule_id:
     await db.commit()
 
 
-async def _send_webhook(text: str) -> None:
+async def _send_webhook(
+    text: str,
+    *,
+    attachments: list[dict] | None = None,
+) -> None:
+    payload: dict = {"text": text}
+    if attachments:
+        payload["attachments"] = attachments
     request = httpx.Request(
         "POST",
         get_settings().slack_webhook_url,
-        content=json.dumps({"text": text}, ensure_ascii=False).encode("utf-8"),
+        content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         extensions={"timeout": {"connect": 10, "read": 10, "write": 10, "pool": 10}},
     )
@@ -116,18 +182,143 @@ async def _send_webhook(text: str) -> None:
             await response.aclose()
 
 
-async def send_post_share_message(text: str) -> None:
+def build_post_share_payload(
+    text: str,
+    *,
+    post: Post | None = None,
+    sharer_name: str | None = None,
+    like_count: int = 0,
+    comment_count: int = 0,
+) -> tuple[str, list[dict] | None]:
+    """Build a non-redundant Slack Block Kit card for a shared community post."""
+    cleaned = text.strip()
+    if post is None:
+        return cleaned, None
+
+    post_url = f"{get_settings().frontend_base_url.rstrip('/')}/community/posts/{post.id}"
+    headline = _extract_post_headline(post)
+    author_name = post.author.display_name if post.author else "Thành viên braveActive"
+    sharer = sharer_name or author_name
+
+    cat_emoji, cat_label = _POST_CATEGORY_META.get(post.category or "", ("", ""))
+    cat_chip = f"  ·  {cat_emoji} *{_escape_mrkdwn(cat_label)}*" if cat_label else ""
+
+    # Top-level `text` renders ONCE above the `#0066FF` card (not repeated inside blocks).
+    top_text = f"📣 *{_escape_mrkdwn(sharer)}* vừa chia sẻ từ Cộng đồng braveActive{cat_chip}"
+
+    engagement_parts: list[str] = []
+    if like_count > 0:
+        engagement_parts.append(f"❤️ *{like_count}* lượt thích")
+    if comment_count > 0:
+        engagement_parts.append(f"💬 *{comment_count}* bình luận")
+    engagement_line = (
+        "  ·  ".join(engagement_parts)
+        if engagement_parts
+        else "💬 Mở bài để thả tim & bình luận đầu tiên!"
+    )
+
+    source_suffix = f"  ·  🌐 {_escape_mrkdwn(_truncate(post.link_site, 40))}" if post.link_site else ""
+    show_headline = bool(headline and headline.lower() not in cleaned.lower())
+    card_title = headline if show_headline and headline else f"Bài viết từ {author_name}"
+    title_link = (
+        f"*<{post_url}|{_escape_mrkdwn(card_title)}>*"
+        if _valid_button_url(post_url)
+        else f"*{_escape_mrkdwn(card_title)}*"
+    )
+    byline = f"✍️ _{_escape_mrkdwn(author_name)}_{source_suffix}" if show_headline else (source_suffix.lstrip(" ·") if source_suffix else "")
+    header_mrkdwn = f"{title_link}\n{byline}" if byline else title_link
+
+    body_text = cleaned if len(cleaned) <= 2800 else f"{cleaned[:2799].rstrip()}…"
+
+    blocks: list[dict] = [
+        {
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": header_mrkdwn,
+            },
+        },
+        {
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": body_text,
+            },
+        },
+    ]
+
+    if _valid_button_url(post_url):
+        blocks.append(
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "style": "primary",
+                        "action_id": "open_community_post",
+                        "text": {
+                            "type": "plain_text",
+                            "text": "👉 Đọc bài & thảo luận ngay",
+                            "emoji": True,
+                        },
+                        "url": post_url,
+                    }
+                ],
+            }
+        )
+
+    blocks.append(
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": f"{engagement_line}  ·  ⚡ braveActive Community",
+                }
+            ],
+        }
+    )
+
+    fallback_summary = f"{sharer} chia sẻ: {headline or cleaned} — {post_url}"
+    attachments = [{"color": BRAND_COLOR, "fallback": _truncate(fallback_summary, 500), "blocks": blocks}]
+    return top_text, attachments
+
+
+async def send_post_share_message(
+    text: str,
+    *,
+    post: Post | None = None,
+    sharer_name: str | None = None,
+    like_count: int = 0,
+    comment_count: int = 0,
+) -> None:
     """Send a composed post-share message immediately through the configured Slack webhook."""
     if not webhook_configured():
         raise AppError("Webhook Slack chưa được cấu hình trên máy chủ.", 503)
+    fallback, attachments = build_post_share_payload(
+        text,
+        post=post,
+        sharer_name=sharer_name,
+        like_count=like_count,
+        comment_count=comment_count,
+    )
     try:
-        await _send_webhook(text)
+        if attachments:
+            await _send_webhook(fallback, attachments=attachments)
+        else:
+            await _send_webhook(fallback)
     except (httpx.HTTPError, RuntimeError) as error:
         logger.warning("Post Slack share failed: error_type=%s", type(error).__name__)
         raise AppError("Không thể gửi tin nhắn tới Slack. Vui lòng thử lại sau.", 502) from error
 
 
-async def _message_for(db: AsyncSession, activity: Activity, message: str, now: datetime) -> str:
+async def build_activity_slack_payload(
+    db: AsyncSession,
+    activity: Activity,
+    message: str,
+    now: datetime,
+) -> tuple[str, str, list[dict]]:
+    """Build a non-redundant Slack Block Kit reminder card + concise top lead + history summary."""
     displayed = activity
     no_upcoming = False
     if activity.recurrence_series_id:
@@ -142,12 +333,110 @@ async def _message_for(db: AsyncSession, activity: Activity, message: str, now: 
             displayed = occurrence
         else:
             no_upcoming = True
-    when = (
-        "Chưa có lịch sắp tới" if no_upcoming else
-        displayed.date.astimezone(VIETNAM_TZ).strftime("%d/%m/%Y %H:%M") if displayed.date else "Chưa chốt lịch"
-    )
+
+    if no_upcoming:
+        when_human = "Chưa có lịch sắp tới"
+    elif displayed.date:
+        local_dt = displayed.date.astimezone(VIETNAM_TZ)
+        weekday_name = _VI_WEEKDAYS[local_dt.weekday()]
+        when_human = f"{weekday_name}, {local_dt.strftime('%d/%m/%Y')} · {local_dt.strftime('%H:%M')}"
+    else:
+        when_human = "Chưa chốt lịch"
+
+    emoji, cat_label = _ACTIVITY_CATEGORY_META.get(displayed.category or "", ("⚡", "HOẠT ĐỘNG CLB"))
+    participant_count = len(displayed.participants or [])
+    if participant_count > 0:
+        participants_text = f"*{participant_count} thành viên* đã giữ chỗ 🔥"
+    else:
+        participants_text = "Đang mở slot đầu tiên — rủ team ngay!"
+
     link = f"{get_settings().frontend_base_url.rstrip('/')}/activities/{activity.id}"
-    return f"Hoạt động: {displayed.title}\n{message}\nThời gian: {when} (Asia/Ho_Chi_Minh)\nChi tiết: {link}"
+    header_title = _truncate(f"{emoji} {displayed.title}", 145)
+
+    # Top-level `text` renders ONCE above the `#0066FF` card (not duplicated inside blocks).
+    top_text = f"🔥 *ĐANG MỞ ĐĂNG KÝ*  ·  {emoji} *{cat_label}*  ·  braveActive Club"
+
+    fields: list[dict] = [
+        {"type": "mrkdwn", "text": f"*🗓️ Thời gian*\n{_escape_mrkdwn(when_human)}"},
+        {"type": "mrkdwn", "text": f"*👥 Tham gia*\n{participants_text}"},
+    ]
+    if displayed.location and displayed.location.strip():
+        fields.append(
+            {
+                "type": "mrkdwn",
+                "text": f"*📍 Địa điểm*\n{_escape_mrkdwn(_truncate(displayed.location.strip(), 140))}",
+            }
+        )
+
+    blocks: list[dict] = [
+        {
+            "type": "header",
+            "text": {
+                "type": "plain_text",
+                "text": header_title,
+                "emoji": True,
+            },
+        },
+        {
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": _quote_mrkdwn(_truncate(message, 1500)),
+            },
+        },
+        {
+            "type": "section",
+            "fields": fields,
+        },
+    ]
+
+    if _valid_button_url(link):
+        blocks.append(
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "style": "primary",
+                        "action_id": "open_activity_detail",
+                        "text": {
+                            "type": "plain_text",
+                            "text": "🚀 Xem chi tiết & đăng ký ngay",
+                            "emoji": True,
+                        },
+                        "url": link,
+                    }
+                ],
+            }
+        )
+
+    blocks.append(
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": "⏰ Giờ Việt Nam (Asia/Ho_Chi_Minh)  ·  Bấm nút trên để giữ chỗ trong 3 giây",
+                }
+            ],
+        }
+    )
+
+    location_line = f"\n📍 Địa điểm: {displayed.location.strip()}" if displayed.location and displayed.location.strip() else ""
+    history_summary = (
+        f"{emoji} [{cat_label}] {displayed.title}\n"
+        f"💬 {message}\n"
+        f"🗓️ Thời gian: {when_human} (Asia/Ho_Chi_Minh){location_line}\n"
+        f"👥 Đã đăng ký: {participant_count} thành viên\n"
+        f"🚀 Xem & đăng ký ngay: {link}"
+    )
+    attachments = [{"color": BRAND_COLOR, "fallback": _truncate(history_summary, 500), "blocks": blocks}]
+    return history_summary, top_text, attachments
+
+
+async def _message_for(db: AsyncSession, activity: Activity, message: str, now: datetime) -> str:
+    history_summary, _, _ = await build_activity_slack_payload(db, activity, message, now)
+    return history_summary
 
 
 async def run_due_slack_notifications(now: datetime | None = None) -> int:
@@ -184,19 +473,19 @@ async def run_due_slack_notifications(now: datetime | None = None) -> int:
                     db.add(ActivitySlackDelivery(schedule_id=schedule.id, attempted_at=now, status="failed", error="webhook_not_configured"))
                 schedule.last_error = "webhook_not_configured"
             else:
-                message = await _message_for(db, activity, schedule.message, now)
+                history_summary, top_text, attachments = await build_activity_slack_payload(db, activity, schedule.message, now)
                 try:
-                    await _send_webhook(message)
+                    await _send_webhook(top_text, attachments=attachments)
                 except (httpx.HTTPError, RuntimeError) as error:
                     schedule.next_attempt_at = now + RETRY_DELAY
                     schedule.last_error = "delivery_failed"
-                    db.add(ActivitySlackDelivery(schedule_id=schedule.id, attempted_at=now, status="failed", message=message, error="delivery_failed"))
+                    db.add(ActivitySlackDelivery(schedule_id=schedule.id, attempted_at=now, status="failed", message=history_summary, error="delivery_failed"))
                     logger.warning("Slack delivery failed: schedule_id=%s error_type=%s", schedule.id, type(error).__name__)
                 else:
                     schedule.last_sent_at = now
                     schedule.last_error = None
                     schedule.next_attempt_at = next_scheduled_at(schedule, now)
-                    db.add(ActivitySlackDelivery(schedule_id=schedule.id, attempted_at=now, status="sent", message=message))
+                    db.add(ActivitySlackDelivery(schedule_id=schedule.id, attempted_at=now, status="sent", message=history_summary))
             await db.commit()
             processed += 1
     return processed

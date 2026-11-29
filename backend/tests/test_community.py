@@ -648,11 +648,11 @@ async def test_share_post_to_slack_uses_configured_webhook(client, monkeypatch):
     )
     assert unconfigured.status_code == 503
 
-    # With valid webhook configured -> sends composed message through existing webhook
-    sent_messages: list[str] = []
+    # With valid webhook configured -> sends composed message + rich Block Kit CTA card through existing webhook
+    sent_payloads: list[tuple[str, list[dict] | None]] = []
 
-    async def fake_send_webhook(text: str) -> None:
-        sent_messages.append(text)
+    async def fake_send_webhook(text: str, *, attachments: list[dict] | None = None) -> None:
+        sent_payloads.append((text, attachments))
 
     monkeypatch.setattr(
         get_settings(),
@@ -667,7 +667,21 @@ async def test_share_post_to_slack_uses_configured_webhook(client, monkeypatch):
         json={"message": "  📣 Mọi người xem bài viết này nhé!  "},
     )
     assert shared.status_code == 200
-    assert sent_messages == ["📣 Mọi người xem bài viết này nhé!"]
+    assert len(sent_payloads) == 1
+    sent_text, sent_attachments = sent_payloads[0]
+    # Top-level text shows only the 1-line sharer context (does not duplicate the body/URL)
+    assert "Slack Sharer" in sent_text
+    assert "Mọi người xem bài viết này nhé!" not in sent_text
+    assert sent_attachments is not None
+    card = sent_attachments[0]
+    assert card["color"] == "#0066FF"
+    assert any(
+        b["type"] == "section" and b.get("text", {}).get("text") == "📣 Mọi người xem bài viết này nhé!"
+        for b in card["blocks"]
+    )
+    cta = next(b for b in card["blocks"] if b["type"] == "actions")["elements"][0]
+    assert cta["style"] == "primary"
+    assert cta["url"].endswith(f"/community/posts/{post_id}")
 
     # Guest cannot share to Slack
     client.cookies.clear()
