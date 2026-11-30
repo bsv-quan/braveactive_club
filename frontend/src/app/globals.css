@@ -1,8 +1,8 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400;1,6..72,600&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400;1,6..72,600&display=swap");
 
 :root {
   --font-editorial: "Newsreader", "Noto Serif", Georgia, "Times New Roman", serif;
-  --font-sans: "Manrope", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Manrope", "Google Sans Flex", -apple-system, BlinkMacSystemFont, sans-serif;
   --brand-blue: #0066ff;
   --brand-blue-deep: #0052cc;
   --primary-gradient: linear-gradient(135deg, #0066ff 0%, #004ad9 100%);
@@ -544,7 +544,7 @@ body {
   background-repeat: no-repeat;
   color: var(--text-main);
   accent-color: var(--primary-solid);
-  font-family: "DM Sans", sans-serif;
+  font-family: "Google Sans Flex", sans-serif;
   -webkit-font-smoothing: antialiased;
   transition: background-color .3s ease, color .3s ease;
 }
