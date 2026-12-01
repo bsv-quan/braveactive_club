@@ -47,7 +47,7 @@ export function ModalFrame({
         >
           ×
         </button>
-        {children}
+        <div className="activity-modal-content">{children}</div>
       </section>
     </div>
   );

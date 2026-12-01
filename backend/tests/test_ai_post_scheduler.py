@@ -22,7 +22,7 @@ def technology_candidate():
     )
 
 
-async def test_ai_scheduler_publishes_the_1730_ai_slot_once(monkeypatch):
+async def test_ai_scheduler_publishes_the_weighted_hourly_slot_once(monkeypatch):
     monkeypatch.setattr(
         ai_content,
         "_rss_candidates",
@@ -39,6 +39,8 @@ async def test_ai_scheduler_publishes_the_1730_ai_slot_once(monkeypatch):
         ),
     )
     now = datetime(2026, 11, 19, 17, 31, tzinfo=VIETNAM_TZ)
+    slot = next(slot for slot in ai_post_scheduler.SCHEDULED_SLOTS if slot.key == "weighted-1700")
+    content_slot = ai_post_scheduler._slot_content_for_date(slot, now.date())
 
     completed = await ai_post_scheduler.run_due_ai_post_slots(now)
     duplicate_run = await ai_post_scheduler.run_due_ai_post_slots(now)
@@ -46,17 +48,18 @@ async def test_ai_scheduler_publishes_the_1730_ai_slot_once(monkeypatch):
     assert completed == 1
     assert duplicate_run == 0
     ai_content._rss_candidates.assert_awaited_once_with(
-        "technology",
+        content_slot.topics[0],
         4,
         now=now,
-        topics=("technology",),
-        ai_technology_only=True,
+        topics=content_slot.topics,
+        ai_technology_only=content_slot.ai_technology_only,
+        cybersecurity_only=content_slot.cybersecurity_only,
     )
     async with SessionFactory() as db:
         run = await db.scalar(
             select(AIPostScheduleRun).where(
                 AIPostScheduleRun.slot_date == now.date(),
-                AIPostScheduleRun.slot_key == "technology-ai-1730",
+                AIPostScheduleRun.slot_key == "weighted-1700",
             )
         )
         posts_count = await db.scalar(select(func.count()).select_from(Post))
@@ -65,6 +68,7 @@ async def test_ai_scheduler_publishes_the_1730_ai_slot_once(monkeypatch):
 
     assert run.status == "posted"
     assert run.post_id == post.id
+    assert run.source_urls == [technology_candidate().url]
     assert posts_count == 1
     assert post.approved is False
     assert author.display_name == "braveActive AI"
@@ -87,7 +91,7 @@ async def test_ai_scheduler_publishes_when_ai_account_is_admin(monkeypatch):
         ai_user.role = "admin"
         await db.commit()
 
-    now = datetime(2026, 11, 23, 17, 31, tzinfo=VIETNAM_TZ)
+    now = datetime(2026, 11, 23, 9, 31, tzinfo=VIETNAM_TZ)
     assert await ai_post_scheduler.run_due_ai_post_slots(now) == 1
 
     async with SessionFactory() as db:
@@ -116,7 +120,7 @@ async def test_ai_scheduler_holds_post_for_review_when_ai_account_is_member(monk
         ai_user.role = "user"
         await db.commit()
 
-    now = datetime(2026, 11, 23, 17, 31, tzinfo=VIETNAM_TZ)
+    now = datetime(2026, 11, 23, 9, 31, tzinfo=VIETNAM_TZ)
     assert await ai_post_scheduler.run_due_ai_post_slots(now) == 1
 
     async with SessionFactory() as db:
@@ -130,7 +134,7 @@ async def test_ai_scheduler_does_not_run_before_a_slot(monkeypatch):
     monkeypatch.setattr(ai_content, "_rss_candidates", fetch)
 
     completed = await ai_post_scheduler.run_due_ai_post_slots(
-        datetime(2026, 11, 19, 17, 29, tzinfo=VIETNAM_TZ)
+        datetime(2026, 11, 19, 7, 59, tzinfo=VIETNAM_TZ)
     )
 
     assert completed == 0
@@ -156,3 +160,36 @@ async def test_ai_technology_slot_uses_only_ai_feeds(monkeypatch):
     )
 
     assert fetched_urls == list(ai_content.AI_TECH_FEEDS)
+
+
+async def test_ai_scheduler_publishes_morning_digest_with_all_selected_sources(monkeypatch):
+    source = technology_candidate()
+    generate_digest = AsyncMock(
+        return_value=(
+            ai_content.NewsDigestPostDraft(
+                title="Bản tin sáng 19/11/2026",
+                content="Tổng hợp các tin công nghệ mới trong đêm qua. " * 4,
+            ),
+            [source],
+        )
+    )
+    monkeypatch.setattr(ai_content, "generate_news_digest", generate_digest)
+    monkeypatch.setattr(ai_content, "classify_post_category", AsyncMock(return_value=("technology", None)))
+
+    now = datetime(2026, 11, 19, 8, 1, tzinfo=VIETNAM_TZ)
+    assert await ai_post_scheduler.run_due_ai_post_slots(now) == 1
+    generate_digest.assert_awaited_once()
+
+    async with SessionFactory() as db:
+        run = await db.scalar(
+            select(AIPostScheduleRun).where(
+                AIPostScheduleRun.slot_date == now.date(),
+                AIPostScheduleRun.slot_key == "morning-digest-0800",
+            )
+        )
+        post = await db.scalar(select(Post))
+
+    assert run.status == "posted"
+    assert run.source_urls == [source.url]
+    assert post.link_url is None
+    assert source.url in post.content

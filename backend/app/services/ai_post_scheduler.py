@@ -1,8 +1,9 @@
 """Reliable, database-backed scheduling for AI community posts."""
 
 import logging
+import random
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -30,17 +31,41 @@ MAX_ATTEMPTS = 3
 class ScheduledSlot:
     key: str
     scheduled_time: time
-    topics: tuple[str, ...]
+    topics: tuple[str, ...] = ()
     ai_technology_only: bool = False
+    cybersecurity_only: bool = False
+    morning_digest: bool = False
 
 
-SCHEDULED_SLOTS = (
-    ScheduledSlot("technology-ai-1730", time(17, 30), ("technology",), ai_technology_only=True),
-    ScheduledSlot("technology-0800", time(8, 0), ("technology",)),
-    ScheduledSlot("technology-0830", time(8, 30), ("technology",)),
-    ScheduledSlot("midday-1200", time(12, 0), ("travel", "sports", "entertainment")),
-    ScheduledSlot("afternoon-1600", time(16, 0), ("sports", "entertainment", "technology")),
+TOPIC_WEIGHTS = (
+    ("ai", 30),
+    ("technology", 25),
+    ("cybersecurity", 10),
+    ("sports", 15),
+    ("travel", 15),
+    ("health", 3),
+    ("entertainment", 2),
 )
+SCHEDULED_SLOTS = (
+    ScheduledSlot("morning-digest-0800", time(8, 0), morning_digest=True),
+    *(ScheduledSlot(f"weighted-{hour:02d}00", time(hour, 0)) for hour in range(9, 21)),
+)
+
+
+def _slot_content_for_date(slot: ScheduledSlot, slot_date: date) -> ScheduledSlot:
+    if slot.morning_digest:
+        return slot
+    picker = random.Random(f"{slot_date.isoformat()}:{slot.key}")
+    selected_topic = picker.choices(
+        [topic for topic, _ in TOPIC_WEIGHTS],
+        weights=[weight for _, weight in TOPIC_WEIGHTS],
+        k=1,
+    )[0]
+    if selected_topic == "ai":
+        return replace(slot, topics=("technology",), ai_technology_only=True)
+    if selected_topic == "cybersecurity":
+        return replace(slot, topics=("technology",), cybersecurity_only=True)
+    return replace(slot, topics=(selected_topic,))
 
 
 def _due_slot_date(slot: ScheduledSlot, now: datetime) -> date | None:
@@ -150,34 +175,63 @@ async def _post_scheduled_article(
     slot: ScheduledSlot,
     now: datetime,
 ) -> None:
-    candidates = await ai_content._rss_candidates(
-        "technology" if len(slot.topics) == 1 else "all",
-        FRESHNESS_HOURS,
-        now=now,
-        topics=slot.topics,
-        ai_technology_only=slot.ai_technology_only,
-    )
-    candidates = await ai_content._unused_candidates(db, candidates)
-    if not candidates:
-        await _mark_skipped(db, run_id, "No fresh, unused RSS articles in the four-hour window.")
-        return
+    consumed_sources = (
+        await db.scalars(
+            select(AIPostScheduleRun.source_urls).where(
+                AIPostScheduleRun.status == "posted",
+                AIPostScheduleRun.id != run_id,
+                AIPostScheduleRun.slot_date >= now.astimezone(VIETNAM_TZ).date() - timedelta(days=1),
+            )
+        )
+    ).all()
+    excluded_source_urls = [url for source_list in consumed_sources for url in (source_list or [])]
+    candidate = None
+    if slot.morning_digest:
+        try:
+            draft, selected_candidates = await ai_content.generate_news_digest(
+                db,
+                now,
+                excluded_source_urls,
+            )
+        except AppError as error:
+            if error.status_code == 404:
+                await _mark_skipped(db, run_id, "No fresh, unused RSS articles in the 20:00–08:00 window.")
+                return
+            raise
+        source_urls = [item.url for item in selected_candidates]
+    else:
+        topic = slot.topics[0] if len(slot.topics) == 1 else "all"
+        candidates = await ai_content._rss_candidates(
+            topic,
+            FRESHNESS_HOURS,
+            now=now,
+            topics=slot.topics,
+            ai_technology_only=slot.ai_technology_only,
+            cybersecurity_only=slot.cybersecurity_only,
+        )
+        candidates = await ai_content._unused_candidates(db, candidates, excluded_source_urls)
+        if not candidates:
+            await _mark_skipped(db, run_id, "No fresh, unused RSS articles in the four-hour window.")
+            return
+        candidate = candidates[0]
+        source_urls = [candidate.url]
+        draft = await ai_content._generate_article(candidate)
 
-    candidate = candidates[0]
-    draft = await ai_content._generate_article(candidate)
     author = await ai_content._get_ai_user(db)
     post_content = f"{draft.title.strip()}\n\n{draft.content.strip()}"
-    link_title = candidate.title[:300]
+    link_title = candidate.title[:300] if candidate else None
     link_description = (
-        candidate.description[:600]
-        or "Bản tóm tắt có AI hỗ trợ. Xem bài viết gốc tại nguồn."
+        (candidate.description[:600] or "Bản tóm tắt có AI hỗ trợ. Xem bài viết gốc tại nguồn.")
+        if candidate
+        else None
     )
     detected_category, checked_at = await ai_content.classify_post_category(
         post_content,
-        link_url=candidate.url,
+        link_url=candidate.url if candidate else None,
         link_title=link_title,
         link_description=link_description,
-        link_site=candidate.source_domain,
-        rss_topic=candidate.topic,
+        link_site=candidate.source_domain if candidate else None,
+        rss_topic=candidate.topic if candidate else "technology",
     )
     post = Post(
         author_id=author.id,
@@ -185,17 +239,23 @@ async def _post_scheduled_article(
         category=detected_category,
         category_checked_at=checked_at,
         approved=author.role == "admin",
-        link_url=candidate.url,
+        link_url=candidate.url if candidate else None,
         link_title=link_title,
         link_description=link_description,
-        link_site=candidate.source_domain,
+        link_site=candidate.source_domain if candidate else "braveactive AI",
     )
     db.add(post)
     await db.flush()
     await db.execute(
         update(AIPostScheduleRun)
         .where(AIPostScheduleRun.id == run_id, AIPostScheduleRun.status == "running")
-        .values(status="posted", post_id=post.id, next_attempt_at=None, last_error=None)
+        .values(
+            status="posted",
+            post_id=post.id,
+            source_urls=source_urls,
+            next_attempt_at=None,
+            last_error=None,
+        )
     )
     await db.commit()
     if not post.approved:
@@ -208,8 +268,8 @@ async def _post_scheduled_article(
         "Scheduled AI post created: slot=%s post_id=%s topic=%s source=%s",
         slot.key,
         post.id,
-        candidate.topic,
-        candidate.url,
+        candidate.topic if candidate else "morning_digest",
+        candidate.url if candidate else len(source_urls),
     )
 
 
@@ -224,6 +284,7 @@ async def run_due_ai_post_slots(now: datetime | None = None) -> int:
         slot_date = _due_slot_date(slot, now)
         if slot_date is None:
             continue
+        content_slot = _slot_content_for_date(slot, slot_date)
         async with SessionFactory() as db:
             run_id = await _claim_slot(db, slot_date, slot, now)
         if run_id is None:
@@ -231,7 +292,7 @@ async def run_due_ai_post_slots(now: datetime | None = None) -> int:
 
         try:
             async with SessionFactory() as db:
-                await _post_scheduled_article(db, run_id, slot, now)
+                await _post_scheduled_article(db, run_id, content_slot, now)
             completed += 1
         except Exception as error:
             await _mark_failed(run_id, now, error)

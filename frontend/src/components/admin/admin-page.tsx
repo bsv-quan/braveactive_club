@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { AdminActivitiesPanel } from "@/components/admin/admin-activities-panel";
+import { AdminAICommentRepliesPanel } from "@/components/admin/admin-ai-comment-replies-panel";
 import { AdminFeedbackPanel } from "@/components/admin/admin-feedback-panel";
 import { AdminSlackPanel } from "@/components/admin/admin-slack-panel";
 import { AdminPostsPage } from "@/components/community/admin-posts-page";
@@ -44,10 +45,18 @@ type AccountRequest = {
   purpose: "register" | "reset";
   createdAt: string;
 };
-type Tab = "users" | "requests" | "posts" | "activities" | "slack" | "feedback";
+type Tab = "users" | "requests" | "posts" | "activities" | "slack" | "aiReplies" | "feedback";
 type Credentials = { email: string; password: string };
 
-const TAB_ORDER: readonly Tab[] = ["users", "requests", "posts", "activities", "slack", "feedback"];
+const TAB_ORDER: readonly Tab[] = [
+  "users",
+  "requests",
+  "posts",
+  "activities",
+  "slack",
+  "aiReplies",
+  "feedback",
+];
 
 function generateTemporaryPassword() {
   const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -141,7 +150,8 @@ export function AdminPage() {
       tab === "posts" ||
       tab === "activities" ||
       tab === "feedback" ||
-      tab === "slack"
+      tab === "slack" ||
+      tab === "aiReplies"
     ) {
       return;
     }
@@ -292,6 +302,7 @@ export function AdminPage() {
     { id: "posts" as const, Icon: FileText, badge: pendingCounts.posts },
     { id: "activities" as const, Icon: CalendarDays, badge: pendingCounts.activities },
     { id: "slack" as const, Icon: BellRing, badge: 0 },
+    { id: "aiReplies" as const, Icon: MessageSquare, badge: 0 },
     { id: "feedback" as const, Icon: MessageSquare, badge: 0 },
   ];
 
@@ -386,6 +397,8 @@ export function AdminPage() {
             <AdminFeedbackPanel />
           ) : tab === "slack" ? (
             <AdminSlackPanel />
+          ) : tab === "aiReplies" ? (
+            <AdminAICommentRepliesPanel />
           ) : tab === "users" ? (
             <div className="admin-users-section">
               {credentialNotice && credentialSummary(credentialNotice)}

@@ -11,12 +11,29 @@ from sqlalchemy import delete, func, select, text
 from app.api.deps import CurrentUser, DbSession
 from app.core.errors import AppError
 from app.core.security import hash_password
-from app.models import AccountRequest, ActivitySlackDelivery, ActivitySlackSchedule, Feedback, Post, User, UserSession
+from app.models import (
+    AICommentReplyLog,
+    AccountRequest,
+    ActivitySlackDelivery,
+    ActivitySlackSchedule,
+    Feedback,
+    Post,
+    PostComment,
+    User,
+    UserSession,
+)
 from app.schemas.club import ActivityCreated, SlackScheduleOut
 from app.schemas.auth import CorporateEmail, Password
 from app.schemas.base import CamelModel
 from app.schemas.feedback import FeedbackOut, FeedbackPage
-from app.schemas.ai_content import AIPostPreview, AIPostPreviewRequest, AIPostPublishRequest
+from app.schemas.ai_content import (
+    AICommentReplyHistoryItem,
+    AICommentReplyHistoryPage,
+    AICommentReplyStatus,
+    AIPostPreview,
+    AIPostPreviewRequest,
+    AIPostPublishRequest,
+)
 from app.schemas.community import PostOut
 from app.services import activities as activity_service, ai_content, community, notifications, slack_notifications
 from app.services import uploads
@@ -36,6 +53,62 @@ Admin = Annotated[User, Depends(require_admin)]
 
 class SlackScheduleState(CamelModel):
     paused: bool
+
+
+@router.get("/ai-comment-replies", response_model=AICommentReplyHistoryPage)
+async def list_ai_comment_replies(
+    db: DbSession,
+    _: Admin,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    status: AICommentReplyStatus | None = Query(None),
+):
+    query = select(AICommentReplyLog)
+    if status is not None:
+        query = query.where(AICommentReplyLog.status == status)
+    rows = (
+        await db.scalars(
+            query.order_by(AICommentReplyLog.created_at.desc(), AICommentReplyLog.id.desc())
+            .offset(offset)
+            .limit(limit + 1)
+        )
+    ).all()
+    return AICommentReplyHistoryPage(
+        history=[AICommentReplyHistoryItem.model_validate(item) for item in rows[:limit]],
+        has_more=len(rows) > limit,
+    )
+
+
+@router.delete("/ai-comment-replies/{log_id}/reply", response_model=AICommentReplyHistoryItem)
+async def remove_ai_comment_reply(log_id: uuid.UUID, db: DbSession, _: Admin):
+    log = await db.scalar(
+        select(AICommentReplyLog).where(AICommentReplyLog.id == log_id).with_for_update()
+    )
+    if log is None:
+        raise AppError("Không tìm thấy lịch sử trả lời AI.", 404)
+    if log.status == "reply_removed":
+        return AICommentReplyHistoryItem.model_validate(log)
+    if log.status != "replied":
+        raise AppError("Lịch sử này không có câu trả lời AI đang hiển thị.", 409)
+
+    reply = await db.get(PostComment, log.reply_comment_id) if log.reply_comment_id else None
+    if reply is not None:
+        await db.delete(reply)
+    log.reply_comment_id = None
+    log.status = "reply_removed"
+    await db.commit()
+    if reply is not None and log.post_id is not None:
+        comment_count = await db.scalar(
+            select(func.count()).select_from(PostComment).where(PostComment.post_id == log.post_id)
+        )
+        await publish(
+            "comment.deleted",
+            postId=str(log.post_id),
+            commentId=str(reply.id),
+            commentCount=comment_count or 0,
+        )
+    await db.refresh(log)
+    return AICommentReplyHistoryItem.model_validate(log)
 
 
 @router.get("/slack-schedules")

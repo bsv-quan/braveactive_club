@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Time,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -47,6 +48,12 @@ class Activity(Base):
     schedule_type: Mapped[str] = mapped_column(String(16))  # Legacy poll values are retained as read-only data.
     date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     day: Mapped[dt.date | None] = mapped_column(Date)
+    attendance_reminder_time: Mapped[dt.time | None] = mapped_column(Time)
+    attendance_minimum_participants: Mapped[int | None] = mapped_column(Integer)
+    attendance_reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attendance_reminder_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attendance_followup_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attendance_followup_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     creator: Mapped[str] = mapped_column(String(40))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     approved: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)

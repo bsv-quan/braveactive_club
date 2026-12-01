@@ -585,7 +585,7 @@ async def create_comment(post_id: uuid.UUID, body: CommentCreate, db: DbSession,
         comment=comment.model_dump(mode="json", by_alias=True),
     )
     try:
-        reply = await ai_content.reply_to_comment(db, post_id, user)
+        reply = await ai_content.reply_to_comment(db, post_id, user, comment)
     except (AppError, SQLAlchemyError):
         logger.exception("Could not save an AI reply for post_id=%s", post_id)
         reply = None

@@ -114,6 +114,31 @@ class SlackScheduleOut(CamelModel):
     last_error: str | None
 
 
+class AttendanceReminderInput(CamelModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    reminder_time: time | None = None
+    minimum_participants: int | None = Field(default=None, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def validate_reminder(self):
+        if self.enabled:
+            if self.reminder_time is None or self.minimum_participants is None:
+                raise ValueError("Reminder time and minimum participants are required")
+            if self.reminder_time.tzinfo or self.reminder_time.second or self.reminder_time.microsecond:
+                raise ValueError("Reminder time must use whole minutes")
+        elif self.reminder_time is not None or self.minimum_participants is not None:
+            raise ValueError("Disabled reminders must not include settings")
+        return self
+
+
+class AttendanceReminderOut(CamelModel):
+    enabled: bool
+    reminder_time: time | None
+    minimum_participants: int | None
+
+
 class MessageBody(CamelModel):
     message: str
 

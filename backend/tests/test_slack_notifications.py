@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -8,7 +9,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.db.session import SessionFactory
-from app.models import Activity, ActivitySlackDelivery, ActivitySlackSchedule
+from app.models import Activity, ActivityParticipant, ActivityRecurrence, ActivitySlackDelivery, ActivitySlackSchedule
 from app.services import activities as activities_service
 from app.services import slack_notifications as slack
 from tests.conftest import register
@@ -57,6 +58,169 @@ async def test_schedule_permissions_validation_and_archive(client):
         assert len(archived) == 2
         assert all(item.activity_id is None for item in archived)
         assert all(item.activity_title == ACTIVITY["title"] for item in archived)
+
+
+async def test_attendance_reminder_settings_cover_repeating_occurrences(client):
+    csrf = await login_as_admin(client)
+    start = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")) + timedelta(days=3)
+    start = start.replace(hour=20, minute=0, second=0, microsecond=0)
+    created = await client.post(
+        "/api/activities",
+        json={
+            **ACTIVITY,
+            "title": "Cầu lông nhắc điểm danh",
+            "day": start.date().isoformat(),
+            "date": start.isoformat(),
+            "repeat": {"interval": "weekly", "endType": "never"},
+        },
+        headers=csrf,
+    )
+    assert created.status_code == 201, created.text
+    activity_id = created.json()["activity"]["id"]
+    series_id = created.json()["activity"]["recurrenceSeriesId"]
+    endpoint = f"/api/activities/{activity_id}/attendance-reminder"
+
+    initial = await client.get(endpoint)
+    assert initial.status_code == 200
+    assert initial.json() == {
+        "enabled": False,
+        "reminderTime": None,
+        "minimumParticipants": None,
+    }
+
+    saved = await client.put(
+        endpoint,
+        json={"enabled": True, "reminderTime": "09:00", "minimumParticipants": 6},
+        headers=csrf,
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["enabled"] is True
+    assert saved.json()["reminderTime"] == "09:00:00"
+    assert saved.json()["minimumParticipants"] == 6
+    assert (
+        await client.put(
+            endpoint,
+            json={"enabled": True, "reminderTime": "21:00", "minimumParticipants": 6},
+            headers=csrf,
+        )
+    ).status_code == 400
+
+    async with SessionFactory() as db:
+        occurrences = (
+            await db.scalars(
+                select(Activity).where(Activity.recurrence_series_id == series_id)
+            )
+        ).all()
+        recurrence = await db.get(ActivityRecurrence, series_id)
+        assert len(occurrences) >= 2
+        assert all(item.attendance_reminder_time == time(9) for item in occurrences)
+        assert all(item.attendance_minimum_participants == 6 for item in occurrences)
+        assert recurrence is not None
+        assert recurrence.template["attendanceReminder"] == {
+            "time": "09:00",
+            "minimumParticipants": 6,
+        }
+
+    disabled = await client.put(
+        endpoint,
+        json={"enabled": False, "reminderTime": None, "minimumParticipants": None},
+        headers=csrf,
+    )
+    assert disabled.status_code == 200, disabled.text
+    async with SessionFactory() as db:
+        occurrences = (
+            await db.scalars(
+                select(Activity).where(Activity.recurrence_series_id == series_id)
+            )
+        ).all()
+        recurrence = await db.get(ActivityRecurrence, series_id)
+        assert all(item.attendance_reminder_time is None for item in occurrences)
+        assert all(item.attendance_minimum_participants is None for item in occurrences)
+        assert "attendanceReminder" not in recurrence.template
+
+
+async def test_attendance_reminder_settings_work_for_single_activity(client):
+    csrf = await login_as_admin(client)
+    start = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")) + timedelta(days=3)
+    start = start.replace(hour=20, minute=0, second=0, microsecond=0)
+    created = await client.post(
+        "/api/activities",
+        json={
+            **ACTIVITY,
+            "title": "Cầu lông một ngày",
+            "day": start.date().isoformat(),
+            "date": start.isoformat(),
+        },
+        headers=csrf,
+    )
+    assert created.status_code == 201, created.text
+    activity_id = created.json()["activity"]["id"]
+    endpoint = f"/api/activities/{activity_id}/attendance-reminder"
+
+    saved = await client.put(
+        endpoint,
+        json={"enabled": True, "reminderTime": "09:30", "minimumParticipants": 5},
+        headers=csrf,
+    )
+    assert saved.status_code == 200, saved.text
+    settings = await client.get(endpoint)
+    assert settings.status_code == 200
+    assert settings.json()["enabled"] is True
+    assert settings.json()["reminderTime"] == "09:30:00"
+    assert settings.json()["minimumParticipants"] == 5
+
+
+async def test_attendance_reminder_sends_prompt_then_checks_minimum(client, monkeypatch):
+    csrf = await login_as_admin(client)
+    activity_ids = []
+    for suffix in ("thiếu", "đủ"):
+        created = await client.post(
+            "/api/activities",
+            json={**ACTIVITY, "title": f"Điểm danh {suffix}"},
+            headers=csrf,
+        )
+        assert created.status_code == 201, created.text
+        activity_ids.append(created.json()["activity"]["id"])
+
+    now = datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc)
+    messages = []
+
+    async def send(message, *, attachments=None):
+        messages.append(message)
+
+    monkeypatch.setattr(get_settings(), "slack_webhook_url", "https://hooks.slack.com/services/test/test/test")
+    monkeypatch.setattr(slack, "_send_webhook", send)
+    async with SessionFactory() as db:
+        for activity_id in activity_ids:
+            activity = await db.get(Activity, activity_id)
+            activity.day = date(2026, 1, 1)
+            activity.date = datetime(2026, 1, 1, 13, 0, tzinfo=timezone.utc)
+            activity.attendance_reminder_time = time(9)
+            activity.attendance_minimum_participants = 2
+        db.add_all(
+            [
+                ActivityParticipant(activity_id=activity_ids[1], name_key="one", name="One"),
+                ActivityParticipant(activity_id=activity_ids[1], name_key="two", name="Two"),
+            ]
+        )
+        await db.commit()
+
+    assert await slack.run_due_attendance_reminders(now) == 2
+    assert len(messages) == 2
+    assert all("Đừng quên đăng kí nhé cả nhà!" in message for message in messages)
+    assert all("Cần tối thiểu 2 người tham gia" in message for message in messages)
+
+    assert await slack.run_due_attendance_reminders(now + timedelta(minutes=59)) == 0
+    assert await slack.run_due_attendance_reminders(now + timedelta(hours=1)) == 2
+    assert len(messages) == 3
+    assert messages[-1] == "Hoạt động không đủ người tham gia nên lần này off nhé! Hẹn mọi người hôm sau."
+
+    async with SessionFactory() as db:
+        below_minimum = await db.get(Activity, activity_ids[0])
+        met_minimum = await db.get(Activity, activity_ids[1])
+        assert below_minimum.attendance_followup_checked_at == now + timedelta(hours=1)
+        assert met_minimum.attendance_followup_checked_at == now + timedelta(hours=1)
+        assert below_minimum.approved and met_minimum.approved
 
 
 def test_next_slot_respects_vietnam_time_and_month_end():

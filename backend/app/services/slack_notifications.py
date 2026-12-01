@@ -4,20 +4,20 @@ import calendar
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.permissions import can_manage
 from app.db.session import SessionFactory
-from app.models import Activity, ActivitySlackDelivery, ActivitySlackSchedule, Post, User
-from app.schemas.club import SlackScheduleInput
+from app.models import Activity, ActivityRecurrence, ActivitySlackDelivery, ActivitySlackSchedule, Post, User
+from app.schemas.club import AttendanceReminderInput, SlackScheduleInput
 from app.services.activities import get_activity_or_404
 
 logger = logging.getLogger("app.slack_notifications")
@@ -139,6 +139,115 @@ async def create_schedule(db: AsyncSession, activity_id: uuid.UUID, user: User, 
     await db.commit()
     await db.refresh(schedule)
     return schedule
+
+
+async def get_attendance_reminder(
+    db: AsyncSession, activity_id: uuid.UUID, user: User
+) -> dict[str, object]:
+    activity = await managed_activity(db, activity_id, user)
+    if activity.recurrence_series_id:
+        recurrence = await db.get(ActivityRecurrence, activity.recurrence_series_id)
+        config = recurrence.template.get("attendanceReminder") if recurrence else None
+        if config:
+            return {
+                "enabled": True,
+                "reminder_time": time.fromisoformat(config["time"]),
+                "minimum_participants": config["minimumParticipants"],
+            }
+    return {
+        "enabled": activity.attendance_reminder_time is not None
+        and activity.attendance_minimum_participants is not None,
+        "reminder_time": activity.attendance_reminder_time,
+        "minimum_participants": activity.attendance_minimum_participants,
+    }
+
+
+async def save_attendance_reminder(
+    db: AsyncSession,
+    activity_id: uuid.UUID,
+    user: User,
+    body: AttendanceReminderInput,
+) -> dict[str, object]:
+    activity = await managed_activity(db, activity_id, user)
+    now = datetime.now(timezone.utc)
+    local_now = now.astimezone(VIETNAM_TZ)
+    recurrence = (
+        await db.get(ActivityRecurrence, activity.recurrence_series_id)
+        if activity.recurrence_series_id
+        else None
+    )
+    if activity.recurrence_series_id:
+        occurrences = await db.scalars(
+            select(Activity)
+            .where(Activity.recurrence_series_id == activity.recurrence_series_id)
+            .with_for_update()
+        )
+        series_occurrences = list(occurrences.all())
+        targets = (
+            [
+                occurrence
+                for occurrence in series_occurrences
+                if occurrence.day is not None and occurrence.day >= local_now.date()
+            ]
+            if body.enabled
+            else series_occurrences
+        )
+    else:
+        targets = [activity] if activity.day and activity.day >= local_now.date() else []
+
+    if body.enabled:
+        assert body.reminder_time is not None
+        assert body.minimum_participants is not None
+        if not targets:
+            if not recurrence or activity.date is None:
+                raise AppError("Hoạt động không còn ngày sắp tới để đặt thông báo.", 400)
+            activity_start = activity.date.astimezone(VIETNAM_TZ).time().replace(tzinfo=None)
+            if body.reminder_time >= activity_start:
+                raise AppError("Giờ nhắc phải trước giờ bắt đầu hoạt động.", 400)
+        for occurrence in targets:
+            if occurrence.date is None:
+                raise AppError("Hoạt động chưa có giờ bắt đầu để đặt thông báo.", 400)
+            activity_start = occurrence.date.astimezone(VIETNAM_TZ).time().replace(tzinfo=None)
+            if body.reminder_time >= activity_start:
+                raise AppError("Giờ nhắc phải trước giờ bắt đầu hoạt động.", 400)
+            if (
+                occurrence.day == local_now.date()
+                and body.reminder_time
+                <= local_now.time().replace(tzinfo=None, second=0, microsecond=0)
+            ):
+                raise AppError(
+                    "Giờ nhắc trong ngày hôm nay phải ở phía trước thời điểm hiện tại.",
+                    400,
+                )
+
+    time_value = body.reminder_time if body.enabled else None
+    minimum_value = body.minimum_participants if body.enabled else None
+    if activity.recurrence_series_id:
+        if recurrence:
+            template = dict(recurrence.template)
+            if body.enabled:
+                template["attendanceReminder"] = {
+                    "time": body.reminder_time.isoformat(timespec="minutes"),
+                    "minimumParticipants": body.minimum_participants,
+                }
+            else:
+                template.pop("attendanceReminder", None)
+            recurrence.template = template
+
+    for occurrence in targets:
+        occurrence.attendance_reminder_time = time_value
+        occurrence.attendance_minimum_participants = minimum_value
+        if occurrence.attendance_reminder_sent_at is None:
+            occurrence.attendance_reminder_retry_at = None
+        if occurrence.attendance_followup_checked_at is None:
+            occurrence.attendance_followup_retry_at = None
+
+    await db.commit()
+    return {
+        "enabled": body.enabled,
+        "reminder_time": time_value,
+        "minimum_participants": minimum_value,
+    }
 
 
 async def delete_schedule(db: AsyncSession, activity_id: uuid.UUID, schedule_id: uuid.UUID, user: User) -> None:
@@ -439,6 +548,107 @@ async def _message_for(db: AsyncSession, activity: Activity, message: str, now: 
     return history_summary
 
 
+async def run_due_attendance_reminders(now: datetime | None = None) -> int:
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        raise ValueError("Scheduler time must be timezone-aware")
+    local_now = now.astimezone(VIETNAM_TZ)
+    local_time = local_now.time().replace(tzinfo=None, second=0, microsecond=0)
+    processed = 0
+    for _ in range(100):
+        async with SessionFactory() as db:
+            activity = await db.scalar(
+                select(Activity)
+                .where(
+                    Activity.approved.is_(True),
+                    Activity.schedule_type == "scheduled",
+                    Activity.attendance_minimum_participants.is_not(None),
+                    or_(
+                        and_(
+                            Activity.day == local_now.date(),
+                            Activity.attendance_reminder_time <= local_time,
+                            Activity.attendance_reminder_sent_at.is_(None),
+                            or_(
+                                Activity.attendance_reminder_retry_at.is_(None),
+                                Activity.attendance_reminder_retry_at <= now,
+                            ),
+                        ),
+                        and_(
+                            Activity.attendance_reminder_sent_at <= now - timedelta(hours=1),
+                            Activity.attendance_followup_checked_at.is_(None),
+                            or_(
+                                Activity.attendance_followup_retry_at.is_(None),
+                                Activity.attendance_followup_retry_at <= now,
+                            ),
+                        ),
+                    ),
+                )
+                .order_by(Activity.day, Activity.attendance_reminder_time, Activity.id)
+                .with_for_update(skip_locked=True)
+                .limit(1)
+            )
+            if activity is None:
+                break
+
+            if activity.attendance_reminder_sent_at is None:
+                minimum = activity.attendance_minimum_participants
+                assert minimum is not None
+                message = (
+                    "Đừng quên đăng kí nhé cả nhà!\n"
+                    f"Cần tối thiểu {minimum} người tham gia, 1 tiếng sau nếu không đủ sẽ huỷ hoạt động đó."
+                )
+                if not webhook_configured():
+                    activity.attendance_reminder_retry_at = now + RETRY_DELAY
+                    logger.warning(
+                        "Attendance reminder deferred: webhook_not_configured activity_id=%s",
+                        activity.id,
+                    )
+                else:
+                    try:
+                        await _send_webhook(message)
+                    except (httpx.HTTPError, RuntimeError) as error:
+                        activity.attendance_reminder_retry_at = now + RETRY_DELAY
+                        logger.warning(
+                            "Attendance reminder delivery failed: activity_id=%s error_type=%s",
+                            activity.id,
+                            type(error).__name__,
+                        )
+                    else:
+                        activity.attendance_reminder_sent_at = now
+                        activity.attendance_reminder_retry_at = None
+            else:
+                minimum = activity.attendance_minimum_participants
+                assert minimum is not None
+                if len(activity.participants) >= minimum:
+                    activity.attendance_followup_checked_at = now
+                    activity.attendance_followup_retry_at = None
+                elif not webhook_configured():
+                    activity.attendance_followup_retry_at = now + RETRY_DELAY
+                    logger.warning(
+                        "Attendance follow-up deferred: webhook_not_configured activity_id=%s",
+                        activity.id,
+                    )
+                else:
+                    try:
+                        await _send_webhook(
+                            "Hoạt động không đủ người tham gia nên lần này off nhé! Hẹn mọi người hôm sau."
+                        )
+                    except (httpx.HTTPError, RuntimeError) as error:
+                        activity.attendance_followup_retry_at = now + RETRY_DELAY
+                        logger.warning(
+                            "Attendance follow-up delivery failed: activity_id=%s error_type=%s",
+                            activity.id,
+                            type(error).__name__,
+                        )
+                    else:
+                        activity.attendance_followup_checked_at = now
+                        activity.attendance_followup_retry_at = None
+
+            await db.commit()
+            processed += 1
+    return processed
+
+
 async def run_due_slack_notifications(now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
@@ -488,4 +698,4 @@ async def run_due_slack_notifications(now: datetime | None = None) -> int:
                     db.add(ActivitySlackDelivery(schedule_id=schedule.id, attempted_at=now, status="sent", message=history_summary))
             await db.commit()
             processed += 1
-    return processed
+    return processed + await run_due_attendance_reminders(now)

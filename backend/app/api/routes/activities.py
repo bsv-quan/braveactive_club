@@ -14,6 +14,8 @@ from app.schemas.club import (
     ActivityDetail,
     ActivityEdit,
     ActivityList,
+    AttendanceReminderInput,
+    AttendanceReminderOut,
     MessageBody,
     SlackScheduleInput,
     SlackScheduleOut,
@@ -91,6 +93,23 @@ async def list_slack_schedules(activity_id: uuid.UUID, db: DbSession, user: Curr
 async def create_slack_schedule(activity_id: uuid.UUID, body: SlackScheduleInput, db: DbSession, user: CurrentUser):
     schedule = await slack_notifications.create_schedule(db, activity_id, user, body)
     return {"schedule": SlackScheduleOut.model_validate(schedule)}
+
+
+@router.get("/{activity_id}/attendance-reminder", response_model=AttendanceReminderOut)
+async def get_attendance_reminder(activity_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    settings = await slack_notifications.get_attendance_reminder(db, activity_id, user)
+    return AttendanceReminderOut(**settings)
+
+
+@router.put("/{activity_id}/attendance-reminder", response_model=AttendanceReminderOut, dependencies=[activity_write_limit])
+async def save_attendance_reminder(
+    activity_id: uuid.UUID,
+    body: AttendanceReminderInput,
+    db: DbSession,
+    user: CurrentUser,
+):
+    settings = await slack_notifications.save_attendance_reminder(db, activity_id, user, body)
+    return AttendanceReminderOut(**settings)
 
 
 @router.delete("/{activity_id}/slack-schedules/{schedule_id}", dependencies=[activity_write_limit])
