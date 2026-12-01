@@ -65,7 +65,7 @@ export default function ActivityDetailPage({
   const [joinError, setJoinError] = useState("");
   const [joinLoading, setJoinLoading] = useState(false);
   const [showRepeatDatePicker, setShowRepeatDatePicker] = useState(false);
-  const [joiningOccurrenceId, setJoiningOccurrenceId] = useState<string | null>(null);
+  const [selectedOccurrenceIds, setSelectedOccurrenceIds] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   const [chatError, setChatError] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
@@ -140,25 +140,41 @@ export default function ActivityDetailPage({
   async function joinActivity(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activity) return;
-    const targetActivity = activity.recurrenceSeriesId
-      ? activities.find((item) => item.id === joiningOccurrenceId)
-      : activity;
-    if (!targetActivity) {
+    const targetOccurrenceIds = activity.recurrenceSeriesId
+      ? selectedOccurrenceIds
+      : [activity.id];
+    if (!targetOccurrenceIds.length) {
       setJoinError(t("club.detail.errors.pickDay"));
       return;
     }
     setJoinError("");
     setJoinLoading(true);
+    let completedRegistrations = 0;
     try {
-      const data = await apiJson<{ name?: string }>(
-        `/api/activities/${targetActivity.id}/join`,
-        { method: "POST" },
-      );
-      if (!data.name) throw new Error(t("club.detail.errors.joinNotConfirmed"));
-      setJoiningOccurrenceId(null);
-      await loadActivity();
+      for (const occurrenceId of targetOccurrenceIds) {
+        const data = await apiJson<{ name?: string }>(
+          `/api/activities/${occurrenceId}/join`,
+          { method: "POST" },
+        );
+        if (!data.name) throw new Error(t("club.detail.errors.joinNotConfirmed"));
+        completedRegistrations += 1;
+        setSelectedOccurrenceIds((current) =>
+          current.filter((id) => id !== occurrenceId),
+        );
+      }
+      setSelectedOccurrenceIds([]);
+      try {
+        await loadActivity();
+      } catch (error) {
+        setRefreshError(errorMessage(error, t("club.detail.errors.load")));
+      }
     } catch (error) {
-      setJoinError(errorMessage(error, t("club.detail.errors.joinFailed")));
+      const failure = errorMessage(error, t("club.detail.errors.joinFailed"));
+      setJoinError(
+        completedRegistrations
+          ? `${t("club.detail.errors.joinPartialFailed", { count: completedRegistrations })} ${failure}`
+          : failure,
+      );
     } finally {
       setJoinLoading(false);
     }
@@ -170,7 +186,9 @@ export default function ActivityDetailPage({
     setJoinLoading(true);
     try {
       await apiJson(`/api/activities/${occurrenceId}/join`, { method: "DELETE" });
-      setJoiningOccurrenceId(null);
+      setSelectedOccurrenceIds((current) =>
+        current.filter((id) => id !== occurrenceId),
+      );
       await loadActivity();
     } catch (error) {
       setJoinError(errorMessage(error, t("club.detail.errors.leaveFailed")));
@@ -612,7 +630,7 @@ export default function ActivityDetailPage({
                         aria-expanded={showRepeatDatePicker}
                         onClick={() => {
                           setShowRepeatDatePicker((current) => !current);
-                          setJoiningOccurrenceId(null);
+                          setSelectedOccurrenceIds([]);
                           setJoinError("");
                         }}
                       >
@@ -625,8 +643,9 @@ export default function ActivityDetailPage({
                               const occurrenceDay =
                                 occurrence.day ??
                                 dateKey(new Date(occurrence.date as string));
-                              const selected =
-                                joiningOccurrenceId === occurrence.id;
+                              const selected = selectedOccurrenceIds.includes(
+                                occurrence.id,
+                              );
                               const registered = Boolean(
                                 user &&
                                   occurrence.participants.some((participant) =>
@@ -667,14 +686,22 @@ export default function ActivityDetailPage({
                                     </button>
                                   ) : (
                                     <button
-                                      className={selected ? "button-secondary" : "button-primary"}
+                                      className={selected ? "repeat-date-cancel" : "button-primary"}
                                       type="button"
+                                      aria-pressed={selected}
+                                      disabled={joinLoading}
                                       onClick={() => {
-                                        setJoiningOccurrenceId(occurrence.id);
+                                        setSelectedOccurrenceIds((current) =>
+                                          selected
+                                            ? current.filter((id) => id !== occurrence.id)
+                                            : [...current, occurrence.id],
+                                        );
                                         setJoinError("");
                                       }}
                                     >
-                                      {selected ? t("club.detail.join.selected") : t("club.detail.join.chooseDay")}
+                                      {selected
+                                        ? t("club.detail.join.cancelSelection")
+                                        : t("club.detail.join.chooseDay")}
                                     </button>
                                   )}
                                 </div>
@@ -687,7 +714,7 @@ export default function ActivityDetailPage({
                           )}
                         </div>
                       )}
-                      {joiningOccurrenceId && (
+                      {selectedOccurrenceIds.length > 0 && (
                         <form className="activity-form repeat-join-form" onSubmit={joinActivity}>
                           <div className="event-join-confirm">
                             <span className="activity-join-account">

@@ -4,7 +4,7 @@ import calendar
 import logging
 import unicodedata
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -424,11 +424,17 @@ async def edit_activity(db: AsyncSession, activity_id: uuid.UUID, body: Activity
         .where(ActivitySlackSchedule.activity_id == activity.id)
         .values(activity_title=title)
     )
+    schedule_changed = activity.date != when or activity.day != day
     activity.title = title
     activity.title_key = name_key(title)
     activity.description = description
     activity.date = when
     activity.day = day
+    if schedule_changed:
+        activity.attendance_reminder_sent_at = None
+        activity.attendance_reminder_retry_at = None
+        activity.attendance_followup_checked_at = None
+        activity.attendance_followup_retry_at = None
     activity.location = location
     activity.location_checked_at = datetime.now(timezone.utc)
     activity.approved = user.role == "admin"
@@ -490,6 +496,16 @@ async def expand_series(db: AsyncSession, rec: ActivityRecurrence, horizon: date
                 schedule_type="scheduled",
                 date=datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=timezone.utc),
                 day=day,
+                attendance_reminder_time=(
+                    time.fromisoformat(template["attendanceReminder"]["time"])
+                    if template.get("attendanceReminder")
+                    else None
+                ),
+                attendance_minimum_participants=(
+                    template["attendanceReminder"]["minimumParticipants"]
+                    if template.get("attendanceReminder")
+                    else None
+                ),
                 creator=template["creator"],
                 created_by=uuid.UUID(template["createdBy"]) if template.get("createdBy") else None,
             )

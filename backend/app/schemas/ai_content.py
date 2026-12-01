@@ -10,6 +10,7 @@ from app.schemas.base import CamelModel
 
 AIPostTopic = Literal["all", "health", "sports", "travel", "technology", "entertainment"]
 AIPostHours = Literal[1, 4, 12, 24]
+AICommentReplyStatus = Literal["replied", "skipped", "failed", "rate_limited", "unavailable", "reply_removed"]
 GameLocale = Literal["vi", "en", "ja"]
 WordSearchDifficulty = Literal["easy", "medium", "hard"]
 
@@ -53,3 +54,23 @@ class AIPostPreview(CamelModel):
     source_title: str
     source_description: str
     source_published_at: datetime
+
+
+class AICommentReplyHistoryItem(CamelModel):
+    id: UUID
+    post_id: UUID | None
+    comment_id: UUID | None
+    reply_comment_id: UUID | None
+    commenter_name: str
+    post_content: str
+    comment_content: str
+    decision: str
+    reason: str
+    reply_content: str | None
+    status: AICommentReplyStatus
+    created_at: datetime
+
+
+class AICommentReplyHistoryPage(CamelModel):
+    history: list[AICommentReplyHistoryItem]
+    has_more: bool

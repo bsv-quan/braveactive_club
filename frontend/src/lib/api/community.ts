@@ -46,6 +46,31 @@ export type FeedbackItem = {
   createdAt: string;
 };
 export type FeedbackPage = { feedback: FeedbackItem[]; hasMore: boolean };
+export type AICommentReplyStatus =
+  | "replied"
+  | "skipped"
+  | "failed"
+  | "rate_limited"
+  | "unavailable"
+  | "reply_removed";
+export type AICommentReplyHistoryItem = {
+  id: string;
+  postId: string | null;
+  commentId: string | null;
+  replyCommentId: string | null;
+  commenterName: string;
+  postContent: string;
+  commentContent: string;
+  decision: string;
+  reason: string;
+  replyContent: string | null;
+  status: AICommentReplyStatus;
+  createdAt: string;
+};
+export type AICommentReplyHistoryPage = {
+  history: AICommentReplyHistoryItem[];
+  hasMore: boolean;
+};
 export type AIPostTopic = "all" | "health" | "sports" | "travel" | "technology" | "entertainment";
 export type AIPostHours = 1 | 4 | 12 | 24;
 export type AIPostPreview = {
@@ -238,6 +263,21 @@ export const communityApi = {
     apiJson<FeedbackItem>("/api/feedback", { method: "POST", json: input }),
   listAdminFeedback: (offset = 0, limit = 50) =>
     apiJson<FeedbackPage>(`/api/admin/feedback?limit=${limit}&offset=${offset}`, { cache: "no-store" }),
+  listAdminAICommentReplies: (
+    offset: number,
+    limit: number,
+    status?: AICommentReplyStatus,
+  ) => {
+    const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (status) params.set("status", status);
+    return apiJson<AICommentReplyHistoryPage>(`/api/admin/ai-comment-replies?${params}`, {
+      cache: "no-store",
+    });
+  },
+  removeAdminAICommentReply: (id: string) =>
+    apiJson<AICommentReplyHistoryItem>(`/api/admin/ai-comment-replies/${id}/reply`, {
+      method: "DELETE",
+    }),
   getPresence: (userIds: string[]) => {
     const query = new URLSearchParams();
     userIds.slice(0, 100).forEach((id) => query.append("userIds", id));

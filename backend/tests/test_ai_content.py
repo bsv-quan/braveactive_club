@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core.errors import AppError
 from app.core.config import get_settings
 from app.db.session import SessionFactory
-from app.models import User
+from app.models import AICommentReplyLog, User
 from app.schemas.ai_content import WordSearchPuzzle, WordSearchRequest
 from app.services import ai_content
 from tests.conftest import register
@@ -771,18 +771,21 @@ async def test_comment_on_approved_ai_post_gets_automatic_ai_reply(client, monke
     member_csrf = await register(client, "member@bravesoft.com.vn", "Member")
     settings = get_settings()
     monkeypatch.setattr(ai_content, "get_settings", lambda: settings.model_copy(update={"openai_api_key": "test-key"}))
-    monkeypatch.setattr(
-        ai_content,
-        "_request_response",
-        AsyncMock(
-            return_value={
-                "output": [{
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": "Cảm ơn bạn đã đặt câu hỏi! Đây là thông tin hữu ích."}],
-                }]
-            }
-        ),
+    request = AsyncMock(
+        side_effect=[
+            article_response({
+                "decision": "reply",
+                "reason": "article_question",
+                "explanation": "Câu hỏi liên quan trực tiếp đến thông tin trong bài.",
+                "reply": "Bài viết nêu các thông tin chính ở phần trên nhé.",
+            }),
+            article_response({
+                "supported": True,
+                "explanation": "Câu trả lời chỉ nhắc lại nội dung bài viết.",
+            }),
+        ]
     )
+    monkeypatch.setattr(ai_content, "_request_response", request)
 
     response = await client.post(
         f"/api/posts/{post_id}/comments",
@@ -793,6 +796,113 @@ async def test_comment_on_approved_ai_post_gets_automatic_ai_reply(client, monke
     assert response.json()["commentCount"] == 2
     comments = (await client.get(f"/api/posts/{post_id}/comments")).json()
     assert [comment["author"]["displayName"] for comment in comments] == ["Member", "braveActive AI"]
+    async with SessionFactory() as db:
+        log = await db.scalar(select(AICommentReplyLog))
+    assert log.status == "replied"
+    assert log.decision == "reply"
+    assert log.reply_content == "Bài viết nêu các thông tin chính ở phần trên nhé."
+    assert request.await_count == 2
+    assert request.await_args_list[0].kwargs["schema_name"] == "ai_comment_reply_decision"
+    assert request.await_args_list[1].kwargs["schema_name"] == "ai_comment_reply_grounding"
+
+    await client.post("/api/auth/logout", headers=member_csrf)
+    admin_login = await client.post(
+        "/api/auth/login",
+        json={"email": "a@bravesoft.com.vn", "password": "TestPass123"},
+    )
+    admin_csrf = {"X-CSRF-Token": admin_login.json()["csrfToken"]}
+    history = await client.get("/api/admin/ai-comment-replies", headers=admin_csrf)
+    assert history.status_code == 200
+    assert history.json()["history"][0]["commenterName"] == "Member"
+    removed = await client.delete(
+        f"/api/admin/ai-comment-replies/{history.json()['history'][0]['id']}/reply",
+        headers=admin_csrf,
+    )
+    assert removed.status_code == 200
+    assert removed.json()["status"] == "reply_removed"
+    assert len((await client.get(f"/api/posts/{post_id}/comments")).json()) == 1
+
+
+async def test_morning_digest_summarizes_the_ten_newest_unique_rss_articles(monkeypatch):
+    now = datetime(2026, 12, 1, 8, 0, tzinfo=timezone(timedelta(hours=7)))
+    candidates = [
+        ai_content.RSSCandidate(
+            topic="technology",
+            title=f"Technology story {index}",
+            url=f"https://techcrunch.com/2026/12/01/story-{index}/",
+            description="A trusted report with details about a new technology development.",
+            published_at=now - timedelta(minutes=index),
+            source_domain="techcrunch.com",
+        )
+        for index in range(11)
+    ]
+    monkeypatch.setattr(ai_content, "_rss_candidates", AsyncMock(return_value=candidates))
+    summaries = [
+        {
+            "source_url": item.url,
+            "summary": f"Tóm tắt tiếng Việt cho bản tin công nghệ số {index}.",
+        }
+        for index, item in enumerate(candidates[:10])
+    ]
+    request = AsyncMock(
+        return_value=article_response({
+            "lead": "Dưới đây là những tin mới nhất trong đêm qua.",
+            "items": summaries,
+        })
+    )
+    monkeypatch.setattr(ai_content, "_request_response", request)
+
+    async with SessionFactory() as db:
+        draft, selected = await ai_content.generate_news_digest(db, now)
+
+    assert len(selected) == 10
+    assert selected[0].title == "Technology story 0"
+    assert selected[-1].title == "Technology story 9"
+    assert "Technology story 10" not in draft.content
+    assert all(item.url in draft.content for item in selected)
+    ai_content._rss_candidates.assert_awaited_once_with("all", 12, now=now)
+    assert request.await_args.kwargs["schema_name"] == "morning_news_digest"
+    assert request.await_args.kwargs["json_schema"]["properties"]["items"]["minItems"] == 10
+
+
+async def test_ai_comment_pipeline_skips_unrelated_comments_and_records_decision(client, monkeypatch):
+    admin_csrf = await register(client)
+    await promote_admin()
+    generated = await create_ai_post(client, admin_csrf, monkeypatch)
+    post_id = generated.json()["id"]
+    await client.post(f"/api/admin/posts/{post_id}/approve", headers=admin_csrf)
+
+    await client.post("/api/auth/logout", headers=admin_csrf)
+    member_csrf = await register(client, "member@bravesoft.com.vn", "Member")
+    settings = get_settings()
+    monkeypatch.setattr(
+        ai_content,
+        "get_settings",
+        lambda: settings.model_copy(update={"openai_api_key": "test-key"}),
+    )
+    request = AsyncMock(return_value=article_response({
+        "decision": "skip",
+        "reason": "unrelated",
+        "explanation": "Bình luận hỏi về một chủ đề không xuất hiện trong bài.",
+        "reply": "",
+    }))
+    monkeypatch.setattr(ai_content, "_request_response", request)
+
+    response = await client.post(
+        f"/api/posts/{post_id}/comments",
+        json={"content": "Bạn tư vấn giúp tôi chọn laptop được không?"},
+        headers=member_csrf,
+    )
+
+    assert response.status_code == 201
+    assert response.json()["commentCount"] == 1
+    request.assert_awaited_once()
+    assert request.await_args_list[0].kwargs["schema_name"] == "ai_comment_reply_decision"
+    async with SessionFactory() as db:
+        log = await db.scalar(select(AICommentReplyLog))
+    assert log.status == "skipped"
+    assert log.decision == "skip"
+    assert log.reply_content is None
 
 
 async def test_regular_post_comments_do_not_call_openai(client, monkeypatch):
@@ -833,6 +943,9 @@ async def test_comment_on_ai_post_succeeds_when_openai_key_is_missing(client, mo
     assert response.status_code == 201
     comments = (await client.get(f"/api/posts/{post_id}/comments")).json()
     assert len(comments) == 1
+    async with SessionFactory() as db:
+        log = await db.scalar(select(AICommentReplyLog))
+    assert log.status == "unavailable"
 
 
 async def promote_admin():
