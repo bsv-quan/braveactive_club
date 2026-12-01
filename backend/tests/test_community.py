@@ -649,10 +649,15 @@ async def test_share_post_to_slack_uses_configured_webhook(client, monkeypatch):
     assert unconfigured.status_code == 503
 
     # With valid webhook configured -> sends composed message + rich Block Kit CTA card through existing webhook
-    sent_payloads: list[tuple[str, list[dict] | None]] = []
+    sent_payloads: list[tuple[str, list[dict] | None, str | None]] = []
 
-    async def fake_send_webhook(text: str, *, attachments: list[dict] | None = None) -> None:
-        sent_payloads.append((text, attachments))
+    async def fake_send_webhook(
+        text: str,
+        *,
+        attachments: list[dict] | None = None,
+        webhook_url: str | None = None,
+    ) -> None:
+        sent_payloads.append((text, attachments, webhook_url))
 
     monkeypatch.setattr(
         get_settings(),
@@ -668,7 +673,8 @@ async def test_share_post_to_slack_uses_configured_webhook(client, monkeypatch):
     )
     assert shared.status_code == 200
     assert len(sent_payloads) == 1
-    sent_text, sent_attachments = sent_payloads[0]
+    sent_text, sent_attachments, sent_webhook_url = sent_payloads[0]
+    assert sent_webhook_url is None
     # Top-level text shows only the 1-line sharer context (does not duplicate the body/URL)
     assert "Slack Sharer" in sent_text
     assert "Mọi người xem bài viết này nhé!" not in sent_text
@@ -682,6 +688,34 @@ async def test_share_post_to_slack_uses_configured_webhook(client, monkeypatch):
     cta = next(b for b in card["blocks"] if b["type"] == "actions")["elements"][0]
     assert cta["style"] == "primary"
     assert cta["url"].endswith(f"/community/posts/{post_id}")
+
+    monkeypatch.setattr(
+        get_settings(),
+        "slack_all_webhook_url",
+        "https://hooks.slack.com/services/T000/B000/ALL",
+    )
+    shared_all = await client.post(
+        f"/api/posts/{post_id}/share-slack",
+        headers=admin_csrf,
+        json={"message": "Chia sẻ tới mọi người", "group": "all"},
+    )
+    assert shared_all.status_code == 200
+    assert sent_payloads[-1][2] == "https://hooks.slack.com/services/T000/B000/ALL"
+
+    monkeypatch.setattr(get_settings(), "slack_all_webhook_url", "")
+    unconfigured_all = await client.post(
+        f"/api/posts/{post_id}/share-slack",
+        headers=admin_csrf,
+        json={"message": "Chia sẻ bài viết", "group": "all"},
+    )
+    assert unconfigured_all.status_code == 503
+
+    invalid_group = await client.post(
+        f"/api/posts/{post_id}/share-slack",
+        headers=admin_csrf,
+        json={"message": "Chia sẻ bài viết", "group": "unknown"},
+    )
+    assert invalid_group.status_code == 422
 
     # Guest cannot share to Slack
     client.cookies.clear()

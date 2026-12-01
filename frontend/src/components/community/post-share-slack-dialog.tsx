@@ -11,6 +11,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { extractEditorialArticle, isAiCommunityPost } from "@/lib/community-filters";
 
 const MAX_SLACK_MESSAGE_LENGTH = 2000;
+type SlackShareGroup = "badminton" | "all";
 
 type PostShareSlackDialogProps = {
   post: CommunityPost;
@@ -66,6 +67,7 @@ export function PostShareSlackDialog({
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
+  const [group, setGroup] = useState<SlackShareGroup>("badminton");
 
   useEffect(() => {
     return () => {
@@ -111,7 +113,7 @@ export function PostShareSlackDialog({
     setSending(true);
     setError("");
     try {
-      await communityApi.sharePostToSlack(post.id, trimmed);
+      await communityApi.sharePostToSlack(post.id, trimmed, group);
       onShared();
       dialogRef.current?.close();
     } catch (reason) {
@@ -173,6 +175,37 @@ export function PostShareSlackDialog({
       </div>
 
       <form className="post-share-slack-form" onSubmit={(event) => void handleSubmit(event)}>
+        <fieldset className="post-share-slack-groups">
+          <legend>{t("community.post.shareSlackGroupLabel")}</legend>
+          <label className={group === "badminton" ? "selected" : ""}>
+            <input
+              type="radio"
+              name="slack-share-group"
+              value="badminton"
+              checked={group === "badminton"}
+              onChange={() => setGroup("badminton")}
+            />
+            <span className="post-share-slack-group-icon" aria-hidden="true">🏸</span>
+            <span>
+              <strong>braveactive-badminton</strong>
+              <small>{t("community.post.shareSlackBadmintonDescription")}</small>
+            </span>
+          </label>
+          <label className={group === "all" ? "selected" : ""}>
+            <input
+              type="radio"
+              name="slack-share-group"
+              value="all"
+              checked={group === "all"}
+              onChange={() => setGroup("all")}
+            />
+            <span className="post-share-slack-group-icon all" aria-hidden="true">👥</span>
+            <span>
+              <strong>braveactive-all</strong>
+              <small>{t("community.post.shareSlackAllDescription")}</small>
+            </span>
+          </label>
+        </fieldset>
         <div className="post-share-slack-field">
           <div className="profile-field-label-row">
             <label htmlFor={textareaId}>{t("community.post.shareSlackFieldLabel")}</label>

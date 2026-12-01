@@ -485,10 +485,10 @@ export const communityApi = {
   listPostLikes: (postId: string) =>
     apiJson<PostLiker[]>(`/api/posts/${encodeURIComponent(postId)}/likes`, { cache: "no-store" }),
 
-  sharePostToSlack: (postId: string, message: string) =>
+  sharePostToSlack: (postId: string, message: string, group: "badminton" | "all") =>
     apiJson<{ message: string }>(`/api/posts/${encodeURIComponent(postId)}/share-slack`, {
       method: "POST",
-      json: { message },
+      json: { message, group },
     }),
 
   listComments: (postId: string) => apiJson<PostComment[]>(`/api/posts/${postId}/comments`, { cache: "no-store" }),

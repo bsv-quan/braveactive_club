@@ -123,6 +123,7 @@ class PostLikerOut(CamelModel):
 
 class PostShareSlackRequest(CamelModel):
     message: str = Field(min_length=1, max_length=2000)
+    group: Literal["badminton", "all"] = "badminton"
 
     @field_validator("message")
     @classmethod

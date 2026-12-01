@@ -538,6 +538,7 @@ async def share_post_to_slack(
     )
     await slack_notifications.send_post_share_message(
         body.message,
+        group=body.group,
         post=post,
         sharer_name=user.display_name,
         like_count=like_count,

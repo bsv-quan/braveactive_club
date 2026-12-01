@@ -898,14 +898,22 @@ a.button:is(:hover, :focus, :active) { color: #FFFFFF !important; }
 .social-member-list { display: grid; gap: 10px; max-height: 330px; overflow-y: auto; margin: 15px 0 0; padding: 0; list-style: none; }
 .social-member-list li { display: flex; align-items: center; gap: 9px; color: #48584d; font-size: 12px; }
 .social-member-list li.is-own,
-.repeat-participant-names > span.is-own { margin: 0 -7px; padding: 5px 7px; border-radius: 6px; background: color-mix(in srgb, #f3c84b 24%, var(--bg-card)); color: var(--text-primary); }
+.repeat-participant-names > span.is-own { padding: 5px 7px; border-radius: 10px; background: color-mix(in srgb, #f3c84b 24%, var(--bg-card)); color: var(--text-primary); }
 .social-member-list li > span:nth-child(2) { flex: 1; overflow-wrap: anywhere; }
-.repeat-participant-days { max-height: 400px; }
-.repeat-participant-day { display: grid !important; align-items: start !important; gap: 5px !important; padding: 10px 0; border-bottom: 1px solid #edf0ec; }
-.repeat-participant-day > strong { color: #435448; font-size: 10px; text-transform: capitalize; }
-.repeat-participant-day > .repeat-participant-names { display: grid; gap: 5px; color: #78847b; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
-.repeat-participant-names > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.repeat-participant-names > span.is-own { margin-top: 1px; margin-bottom: 1px; }
+.repeat-participant-days { max-height: 460px; gap: 10px; margin-top: 4px; padding: 2px; }
+.repeat-participant-day { display: grid !important; align-items: start !important; gap: 10px !important; padding: 13px; border: 1px solid var(--border-color); border-radius: 14px; background: color-mix(in srgb, var(--bg-card) 94%, var(--primary-solid)); }
+.repeat-participant-day-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.repeat-participant-day-head > strong { color: var(--text-primary); font-size: 13px; font-weight: 750; line-height: 1.35; text-transform: capitalize; }
+.repeat-participant-count { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid color-mix(in srgb, var(--primary-solid) 20%, var(--border-color)); border-radius: 999px; background: color-mix(in srgb, var(--primary-solid) 9%, var(--bg-card)); color: var(--text-secondary); font-size: 10px; font-weight: 650; }
+.repeat-participant-count svg { color: var(--primary-solid); }
+.repeat-participant-names { display: grid; gap: 5px; }
+.repeat-participant-person { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 7px 8px; border: 1px solid transparent; border-radius: 10px; color: var(--text-primary); font-size: 12px; line-height: 1.4; transition: background .16s ease, border-color .16s ease; }
+.repeat-participant-person.is-own { width: auto; margin-inline: -8px; padding: 5px 16px; border-color: transparent; border-radius: 10px; background: color-mix(in srgb, #f3c84b 24%, var(--bg-card)); }
+.repeat-participant-avatar { display: grid; flex: 0 0 30px; width: 30px; height: 30px; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--primary-solid) 13%, var(--bg-card)); color: var(--primary-solid); font-size: 12px; font-weight: 750; }
+.repeat-participant-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.repeat-participant-person .remove-member-button.is-cancel { flex: 0 0 auto; min-height: 30px; padding: 5px 10px; border-color: color-mix(in srgb, var(--danger-color) 26%, var(--border-color)); border-radius: 999px; background: color-mix(in srgb, var(--danger-color) 7%, var(--bg-card)); color: var(--danger-color); font-size: 11px; }
+.repeat-participant-person .remove-member-button.is-cancel:hover:not(:disabled) { border-color: color-mix(in srgb, var(--danger-color) 55%, var(--border-color)); background: color-mix(in srgb, var(--danger-color) 14%, var(--bg-card)); }
+.repeat-participant-person .remove-member-button.is-cancel:focus-visible { outline: 2px solid var(--danger-color); outline-offset: 2px; }
 .social-empty-members { margin: 15px 0 0; color: #8a948c; font-size: 12px; }
 .activity-social-about p { color: #758078; font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
 .activity-social-about > div { padding: 9px 0; border-top: 1px solid #edf0ec; color: #7a857d; font-size: 11px; }
@@ -3066,6 +3074,18 @@ button.post-category-tag:focus-visible { outline: 2px solid var(--cat-accent); o
 .post-share-slack-preview-copy strong { color: var(--text-primary); font-size: 13px; }
 .post-share-slack-preview-copy p { margin: 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .post-share-slack-form { display: grid; gap: 14px; padding: 14px 20px 18px; overflow-y: auto; }
+.post-share-slack-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.post-share-slack-groups legend { margin-bottom: 7px; color: var(--text-primary); font-size: 13px; font-weight: 750; }
+.post-share-slack-groups label { position: relative; display: flex; min-width: 0; align-items: flex-start; gap: 10px; padding: 11px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-card); color: var(--text-primary); cursor: pointer; transition: border-color .16s ease, background .16s ease, box-shadow .16s ease; }
+.post-share-slack-groups label:hover { border-color: color-mix(in oklab, var(--primary-solid) 55%, var(--border-color)); }
+.post-share-slack-groups label.selected { border-color: var(--primary-solid); background: color-mix(in oklab, var(--primary-solid) 8%, var(--bg-card)); box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary-solid) 12%, transparent); }
+.post-share-slack-groups input { flex: 0 0 auto; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--primary-solid); }
+.post-share-slack-groups label > span:nth-of-type(2) { display: grid; gap: 4px; min-width: 0; }
+.post-share-slack-groups strong { overflow-wrap: anywhere; color: var(--text-primary); font-size: 12px; }
+.post-share-slack-groups small { color: var(--text-secondary); font-size: 11px; line-height: 1.4; }
+.post-share-slack-group-icon { display: grid; flex: 0 0 30px; width: 30px; height: 30px; place-items: center; border-radius: 9px; background: color-mix(in oklab, var(--success-color) 12%, var(--bg-card)); font-size: 16px; }
+.post-share-slack-group-icon.all { background: color-mix(in oklab, var(--primary-solid) 12%, var(--bg-card)); }
+.post-share-slack-groups input:focus-visible { outline: 2px solid var(--primary-solid); outline-offset: 3px; }
 .post-share-slack-field { display: grid; gap: 6px; }
 .post-share-slack-field label { color: var(--text-primary); font-size: 13px; font-weight: 750; }
 .post-share-slack-field textarea { width: 100%; min-height: 132px; padding: 11px 13px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-input); color: var(--text-primary); font: inherit; font-size: 13.5px; line-height: 1.55; resize: vertical; box-sizing: border-box; }
@@ -3074,6 +3094,9 @@ button.post-category-tag:focus-visible { outline: 2px solid var(--cat-accent); o
 .post-share-slack-card-hint svg { flex: none; }
 .post-share-slack-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border-color); }
 .post-share-slack-submit-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 430px) {
+  .post-share-slack-groups { grid-template-columns: minmax(0, 1fr); }
+}
 
 .post-likers-dialog { width: min(440px, calc(100% - 32px)); max-height: min(82dvh, 560px); margin: auto; padding: 0; border: 1px solid var(--border-color); border-top: 3px solid var(--danger-color); border-radius: 18px; background: var(--bg-card); color: var(--text-primary); box-shadow: 0 24px 70px rgba(15, 20, 25, .28); overflow: hidden; }
 .post-likers-dialog[open] { display: flex; flex-direction: column; }

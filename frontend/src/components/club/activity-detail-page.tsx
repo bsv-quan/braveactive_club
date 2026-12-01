@@ -810,45 +810,58 @@ export default function ActivityDetailPage({
                                 className="repeat-participant-day"
                                 key={occurrence.id}
                               >
-                                <strong>
-                                  {formatDate(
-                                    new Date(`${occurrenceDay}T00:00:00`),
-                                    intlLocale,
-                                    {
-                                      day: "numeric",
-                                      month: "short",
-                                      year: "numeric",
-                                    },
-                                  )}
-                                </strong>
-                                <span className="repeat-participant-names">
+                                <div className="repeat-participant-day-head">
+                                  <strong>
+                                    {formatDate(
+                                      new Date(`${occurrenceDay}T00:00:00`),
+                                      intlLocale,
+                                      {
+                                        day: "numeric",
+                                        month: "short",
+                                        year: "numeric",
+                                      },
+                                    )}
+                                  </strong>
+                                  <span className="repeat-participant-count">
+                                    <Users size={13} aria-hidden="true" />
+                                    {t("club.detail.join.registeredCount", {
+                                      count: occurrence.participants.length,
+                                    })}
+                                  </span>
+                                </div>
+                                <div className="repeat-participant-names">
                                   {occurrence.participants.map((participant) => (
-                                    <span
-                                      className={
+                                    <div
+                                      className={`repeat-participant-person${
                                         user && isOwnParticipant(user.displayName, participant)
-                                          ? "is-own"
-                                          : undefined
-                                      }
+                                          ? " is-own"
+                                          : ""
+                                      }`}
                                       key={participant}
                                     >
-                                      {participant}
-                                      {user && isOwnParticipant(user.displayName, participant) && <button
-                                        className="remove-member-button is-cancel"
-                                        type="button"
-                                        aria-label={t("club.detail.sidebar.removeFromDay", { name: participant, day: occurrenceDay })}
-                                        disabled={actionLoading}
-                                        onClick={() =>
-                                          void removeParticipant(
-                                            participant,
-                                            occurrence.id,
-                                          )
-                                        }
-                                      >
-                                        {t("club.detail.join.cancelMember")}
-                                      </button>}
-                                    </span>
+                                      <span className="repeat-participant-avatar" aria-hidden="true">
+                                        {participant.charAt(0).toLocaleUpperCase(intlLocale)}
+                                      </span>
+                                      <span className="repeat-participant-name">{participant}</span>
+                                      {user && isOwnParticipant(user.displayName, participant) && (
+                                        <button
+                                          className="remove-member-button is-cancel"
+                                          type="button"
+                                          aria-label={t("club.detail.sidebar.removeFromDay", { name: participant, day: occurrenceDay })}
+                                          disabled={actionLoading}
+                                          onClick={() =>
+                                            void removeParticipant(
+                                              participant,
+                                              occurrence.id,
+                                            )
+                                          }
+                                        >
+                                          {t("club.detail.join.cancelMember")}
+                                        </button>
+                                      )}
+                                    </div>
                                   ))}
-                                </span>
+                                </div>
                               </li>
                             );
                           })}

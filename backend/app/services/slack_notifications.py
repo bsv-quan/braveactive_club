@@ -1,10 +1,11 @@
-"""Database-backed activity notification schedules for one configured Slack webhook."""
+"""Slack delivery for activity notifications and Community post sharing."""
 
 import calendar
 import json
 import logging
 import uuid
 from datetime import datetime, time, timedelta, timezone
+from typing import Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -84,9 +85,32 @@ def _valid_button_url(url: str) -> bool:
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
+def _is_valid_slack_webhook(url: str) -> bool:
+    parsed = urlparse(url)
+    return (
+        parsed.scheme == "https"
+        and parsed.netloc == "hooks.slack.com"
+        and parsed.path.startswith("/services/")
+        and not parsed.query
+        and not parsed.fragment
+    )
+
+
 def webhook_configured() -> bool:
-    parsed = urlparse(get_settings().slack_webhook_url)
-    return parsed.scheme == "https" and parsed.netloc == "hooks.slack.com" and parsed.path.startswith("/services/") and not parsed.query and not parsed.fragment
+    return _is_valid_slack_webhook(get_settings().slack_webhook_url)
+
+
+def community_share_webhook_url(group: Literal["badminton", "all"]) -> str:
+    settings = get_settings()
+    if group == "badminton":
+        webhook_url = settings.slack_webhook_url
+    elif group == "all":
+        webhook_url = settings.slack_all_webhook_url
+    else:
+        raise AppError("Kênh Slack không hợp lệ.", 422)
+    if not _is_valid_slack_webhook(webhook_url):
+        raise AppError("Webhook Slack chưa được cấu hình trên máy chủ.", 503)
+    return webhook_url
 
 
 def next_scheduled_at(schedule: ActivitySlackSchedule, after: datetime) -> datetime:
@@ -270,13 +294,14 @@ async def _send_webhook(
     text: str,
     *,
     attachments: list[dict] | None = None,
+    webhook_url: str | None = None,
 ) -> None:
     payload: dict = {"text": text}
     if attachments:
         payload["attachments"] = attachments
     request = httpx.Request(
         "POST",
-        get_settings().slack_webhook_url,
+        webhook_url or get_settings().slack_webhook_url,
         content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         extensions={"timeout": {"connect": 10, "read": 10, "write": 10, "pool": 10}},
@@ -396,14 +421,14 @@ def build_post_share_payload(
 async def send_post_share_message(
     text: str,
     *,
+    group: Literal["badminton", "all"] = "badminton",
     post: Post | None = None,
     sharer_name: str | None = None,
     like_count: int = 0,
     comment_count: int = 0,
 ) -> None:
-    """Send a composed post-share message immediately through the configured Slack webhook."""
-    if not webhook_configured():
-        raise AppError("Webhook Slack chưa được cấu hình trên máy chủ.", 503)
+    """Send a composed post-share message to the selected community Slack group."""
+    webhook_url = community_share_webhook_url(group)
     fallback, attachments = build_post_share_payload(
         text,
         post=post,
@@ -413,9 +438,15 @@ async def send_post_share_message(
     )
     try:
         if attachments:
-            await _send_webhook(fallback, attachments=attachments)
+            if group == "badminton":
+                await _send_webhook(fallback, attachments=attachments)
+            else:
+                await _send_webhook(fallback, attachments=attachments, webhook_url=webhook_url)
         else:
-            await _send_webhook(fallback)
+            if group == "badminton":
+                await _send_webhook(fallback)
+            else:
+                await _send_webhook(fallback, webhook_url=webhook_url)
     except (httpx.HTTPError, RuntimeError) as error:
         logger.warning("Post Slack share failed: error_type=%s", type(error).__name__)
         raise AppError("Không thể gửi tin nhắn tới Slack. Vui lòng thử lại sau.", 502) from error
