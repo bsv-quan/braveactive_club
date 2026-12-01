@@ -1131,7 +1131,7 @@ const en: Messages = {
         title: "Slack notifications",
         intro: "Messages go to the webhook's fixed channel in Vietnam time as a rich card (with schedule, location, live sign-up count, and a quick-register button). Schedules continue until cancelled and pause while approval is pending.",
         attendanceReminder: "Enable automatic attendance reminder",
-        attendanceReminderIntro: "Send a reminder on the activity day. Choose a time before the activity starts; if it is today, the reminder time must still be in the future. One hour later, if the minimum is not met, send an update that this session is off; the activity will remain listed.",
+        attendanceReminderIntro: "Send the reminder one day before the activity, at the time selected below. One hour later, if the minimum number of participants has not been reached, send an update that this session is off, but keep the activity listed.",
         attendanceReminderTime: "Reminder time (Vietnam)",
         minimumParticipants: "Minimum participants",
         saveReminder: "Save attendance settings",

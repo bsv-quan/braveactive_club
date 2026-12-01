@@ -97,13 +97,12 @@ async def test_attendance_reminder_settings_cover_repeating_occurrences(client):
     assert saved.json()["enabled"] is True
     assert saved.json()["reminderTime"] == "09:00:00"
     assert saved.json()["minimumParticipants"] == 6
-    assert (
-        await client.put(
-            endpoint,
-            json={"enabled": True, "reminderTime": "21:00", "minimumParticipants": 6},
-            headers=csrf,
-        )
-    ).status_code == 400
+    reminder_after_start_hour = await client.put(
+        endpoint,
+        json={"enabled": True, "reminderTime": "21:00", "minimumParticipants": 6},
+        headers=csrf,
+    )
+    assert reminder_after_start_hour.status_code == 200, reminder_after_start_hour.text
 
     async with SessionFactory() as db:
         occurrences = (
@@ -113,11 +112,11 @@ async def test_attendance_reminder_settings_cover_repeating_occurrences(client):
         ).all()
         recurrence = await db.get(ActivityRecurrence, series_id)
         assert len(occurrences) >= 2
-        assert all(item.attendance_reminder_time == time(9) for item in occurrences)
+        assert all(item.attendance_reminder_time == time(21) for item in occurrences)
         assert all(item.attendance_minimum_participants == 6 for item in occurrences)
         assert recurrence is not None
         assert recurrence.template["attendanceReminder"] == {
-            "time": "09:00",
+            "time": "21:00",
             "minimumParticipants": 6,
         }
 
@@ -193,8 +192,8 @@ async def test_attendance_reminder_sends_prompt_then_checks_minimum(client, monk
     async with SessionFactory() as db:
         for activity_id in activity_ids:
             activity = await db.get(Activity, activity_id)
-            activity.day = date(2026, 1, 1)
-            activity.date = datetime(2026, 1, 1, 13, 0, tzinfo=timezone.utc)
+            activity.day = date(2026, 1, 2)
+            activity.date = datetime(2026, 1, 2, 13, 0, tzinfo=timezone.utc)
             activity.attendance_reminder_time = time(9)
             activity.attendance_minimum_participants = 2
         db.add_all(

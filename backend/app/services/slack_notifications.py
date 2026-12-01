@@ -222,27 +222,21 @@ async def save_attendance_reminder(
     if body.enabled:
         assert body.reminder_time is not None
         assert body.minimum_participants is not None
-        if not targets:
-            if not recurrence or activity.date is None:
-                raise AppError("Hoạt động không còn ngày sắp tới để đặt thông báo.", 400)
-            activity_start = activity.date.astimezone(VIETNAM_TZ).time().replace(tzinfo=None)
-            if body.reminder_time >= activity_start:
-                raise AppError("Giờ nhắc phải trước giờ bắt đầu hoạt động.", 400)
-        for occurrence in targets:
-            if occurrence.date is None:
-                raise AppError("Hoạt động chưa có giờ bắt đầu để đặt thông báo.", 400)
-            activity_start = occurrence.date.astimezone(VIETNAM_TZ).time().replace(tzinfo=None)
-            if body.reminder_time >= activity_start:
-                raise AppError("Giờ nhắc phải trước giờ bắt đầu hoạt động.", 400)
-            if (
-                occurrence.day == local_now.date()
-                and body.reminder_time
-                <= local_now.time().replace(tzinfo=None, second=0, microsecond=0)
-            ):
-                raise AppError(
-                    "Giờ nhắc trong ngày hôm nay phải ở phía trước thời điểm hiện tại.",
-                    400,
-                )
+        reminder_is_upcoming = any(
+            occurrence.day is not None
+            and datetime.combine(
+                occurrence.day - timedelta(days=1),
+                body.reminder_time,
+                tzinfo=VIETNAM_TZ,
+            )
+            > local_now
+            for occurrence in targets
+        )
+        if not reminder_is_upcoming:
+            raise AppError(
+                "Thời điểm nhắc trước ngày diễn ra hoạt động đã qua hoặc không còn ngày sắp tới.",
+                400,
+            )
 
     time_value = body.reminder_time if body.enabled else None
     minimum_value = body.minimum_participants if body.enabled else None
@@ -596,7 +590,7 @@ async def run_due_attendance_reminders(now: datetime | None = None) -> int:
                     Activity.attendance_minimum_participants.is_not(None),
                     or_(
                         and_(
-                            Activity.day == local_now.date(),
+                            Activity.day == local_now.date() + timedelta(days=1),
                             Activity.attendance_reminder_time <= local_time,
                             Activity.attendance_reminder_sent_at.is_(None),
                             or_(
@@ -605,6 +599,7 @@ async def run_due_attendance_reminders(now: datetime | None = None) -> int:
                             ),
                         ),
                         and_(
+                            Activity.date > now,
                             Activity.attendance_reminder_sent_at <= now - timedelta(hours=1),
                             Activity.attendance_followup_checked_at.is_(None),
                             or_(

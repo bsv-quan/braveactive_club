@@ -1135,7 +1135,7 @@ const vi = {
         title: "Thông báo Slack",
         intro: "Thông báo gửi đến channel cố định của webhook theo giờ Việt Nam dưới dạng thẻ nổi bật (kèm thời gian, địa điểm, số người đã đăng ký và nút bấm đăng ký nhanh). Lịch tiếp tục đến khi bạn hủy và tạm ngừng khi hoạt động chờ duyệt.",
         attendanceReminder: "Đăng kí thông báo điểm danh tự động",
-        attendanceReminderIntro: "Gửi lời nhắc vào ngày diễn ra hoạt động. Chọn giờ trước giờ bắt đầu; nếu hoạt động diễn ra hôm nay, giờ nhắc phải chưa qua. Sau 1 tiếng, nếu chưa đủ số người tối thiểu sẽ gửi thông báo hoạt động lần này off; hoạt động không bị xóa.",
+        attendanceReminderIntro: "Gửi lời nhắc vào một ngày trước ngày diễn ra hoạt động, theo giờ bạn cài đặt bên dưới. Sau 1 tiếng, nếu chưa đủ số người tối thiểu sẽ gửi thông báo hoạt động lần này off, hoạt động không bị xóa.",
         attendanceReminderTime: "Giờ gửi lời nhắc (Việt Nam)",
         minimumParticipants: "Số người tham gia tối thiểu",
         saveReminder: "Lưu cài đặt điểm danh",
