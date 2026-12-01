@@ -1,7 +1,14 @@
 "use client";
 
 import { Smile } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/i18n/i18n-provider";
 
 const EMOJIS = ["😀", "😃", "😄", "😁", "😂", "😊", "😍", "🥰", "😘", "😉", "😎", "🤔", "😢", "😭", "😡", "👍", "👏", "🙏", "❤️", "🎉", "🔥", "💪", "⚽", "🏸"];
@@ -54,8 +61,75 @@ export function EmojiTextField({
 }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const [pickerPosition, setPickerPosition] = useState<{ top: number; left: number } | null>(null);
   const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const pickerButtonRef = useRef<HTMLButtonElement>(null);
+  const pickerPanelRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const updatePosition = () => {
+      const trigger = pickerButtonRef.current;
+      const panel = pickerPanelRef.current;
+      if (!trigger || !panel) return;
+      const triggerRect = trigger.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      const viewportPadding = 8;
+      const left = Math.max(
+        viewportPadding,
+        Math.min(
+          triggerRect.right - panelRect.width,
+          window.innerWidth - panelRect.width - viewportPadding,
+        ),
+      );
+      const below = triggerRect.bottom + viewportPadding;
+      const above = triggerRect.top - panelRect.height - viewportPadding;
+      const top =
+        below + panelRect.height <= window.innerHeight - viewportPadding
+          ? below
+          : above >= viewportPadding
+            ? above
+            : Math.max(
+                viewportPadding,
+                Math.min(below, window.innerHeight - panelRect.height - viewportPadding),
+              );
+      setPickerPosition({ top, left });
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !pickerPanelRef.current?.contains(target) &&
+        !pickerButtonRef.current?.contains(target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        pickerButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!multiline || !autoResize) return;
@@ -133,34 +207,52 @@ export function EmojiTextField({
         aria-label={t("common.emojiPicker")}
         aria-expanded={open}
         title={t("common.emojiPicker")}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() =>
+          setOpen((current) => {
+            if (!current) setPickerPosition(null);
+            return !current;
+          })
+        }
       >
         <Smile size={19} aria-hidden />
       </button>
-      {open ? (
-        <div className="emoji-picker-panel" role="group" aria-label={t("common.emojiPicker")}>
-          {EMOJIS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              aria-label={t("common.chooseEmoji", { emoji })}
-              onClick={() => insertEmoji(emoji)}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={pickerPanelRef}
+              className="emoji-picker-panel"
+              role="group"
+              aria-label={t("common.emojiPicker")}
+              style={{
+                top: pickerPosition?.top ?? 0,
+                left: pickerPosition?.left ?? 0,
+                visibility: pickerPosition ? "visible" : "hidden",
+              }}
             >
-              {emoji}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="emoji-picker-dismiss"
-            onClick={() => {
-              setOpen(false);
-              pickerButtonRef.current?.focus();
-            }}
-          >
-            {t("common.cancel")}
-          </button>
-        </div>
-      ) : null}
+              {EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  aria-label={t("common.chooseEmoji", { emoji })}
+                  onClick={() => insertEmoji(emoji)}
+                >
+                  {emoji}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="emoji-picker-dismiss"
+                onClick={() => {
+                  setOpen(false);
+                  pickerButtonRef.current?.focus();
+                }}
+              >
+                {t("common.cancel")}
+              </button>
+            </div>,
+            pickerButtonRef.current?.closest("dialog") ?? document.body,
+          )
+        : null}
     </div>
   );
 }

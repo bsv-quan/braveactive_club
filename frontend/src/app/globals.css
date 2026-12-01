@@ -1467,11 +1467,11 @@ select { background-color: var(--bg-input); color: var(--text-primary); border-c
 .composer textarea:focus { border-color: var(--primary-solid); background: var(--bg-card); box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary-solid) 18%, transparent); }
 .emoji-field-wrap { position: relative; flex: 1; min-width: 0; }
 .emoji-text-field { width: 100%; padding-right: 42px !important; }
-.emoji-picker-trigger { position: absolute; top: 50%; right: 7px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer; }
-.emoji-field-multiline .emoji-picker-trigger { top: 8px; transform: none; }
+.emoji-picker-trigger { position: absolute; top: 4px; right: 7px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.emoji-field-multiline .emoji-picker-trigger { transform: none; }
 .emoji-picker-trigger:hover, .emoji-picker-trigger[aria-expanded="true"] { background: var(--bg-hover); color: var(--green); }
 .emoji-picker-trigger:focus-visible, .emoji-picker-panel button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
-.emoji-picker-panel { position: absolute; z-index: 20; top: calc(100% + 8px); right: 0; display: grid; grid-template-columns: repeat(6, 38px); gap: 3px; width: max-content; max-width: min(270px, 85vw); padding: 8px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-card); box-shadow: 0 8px 26px rgba(20, 25, 35, .14); }
+.emoji-picker-panel { position: fixed; z-index: 5000; display: grid; grid-template-columns: repeat(6, 38px); gap: 3px; width: max-content; max-width: min(270px, 85vw); max-height: min(320px, calc(100vh - 16px)); overflow-y: auto; padding: 8px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-card); box-shadow: 0 8px 26px rgba(20, 25, 35, .18); }
 .emoji-picker-panel button { display: grid; place-items: center; min-width: 36px; min-height: 36px; padding: 3px; border: 0; border-radius: 8px; background: transparent; font-size: 21px; cursor: pointer; }
 .emoji-picker-panel button:hover { background: var(--bg-hover); }
 .emoji-picker-panel .emoji-picker-dismiss { grid-column: 1 / -1; min-height: 30px; color: var(--muted); font-size: .78rem; }
