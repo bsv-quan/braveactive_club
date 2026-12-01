@@ -10,6 +10,7 @@ import { useDialog } from "@/components/ui/confirm-dialog";
 import { ClubFooter, ClubHeader } from "@/components/layout/site-chrome";
 import { ModalFrame } from "@/components/club/activity-modals";
 import { ActivitySlackSettings } from "@/components/club/activity-slack-settings";
+import { EmojiTextField } from "@/components/ui/emoji-text-field";
 import { useI18n } from "@/i18n/i18n-provider";
 import { apiJson, errorMessage } from "@/lib/api/client";
 import {
@@ -21,6 +22,7 @@ import {
   repeatIntervalKeys,
   weekdayShortKeys,
 } from "@/lib/club-ui";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 type ActivityResponse = {
   activity: ClubActivity;
@@ -34,6 +36,15 @@ function localDateTime(value: string | null) {
   if (Number.isNaN(date.getTime())) return "";
   const pad = (part: number) => String(part).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function submitChatOnEnter(
+  event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+) {
+  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
 }
 
 function isOwnParticipant(accountName: string, participantName: string) {
@@ -200,12 +211,14 @@ export default function ActivityDetailPage({
   async function sendMessage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activity) return;
+    const content = message.trim();
+    if (!content) return;
     setChatError("");
     setChatLoading(true);
     try {
       const data = await apiJson<{ comment?: ActivityComment }>(
         `/api/activities/${activity.id}/comments`,
-        { method: "POST", json: { message } },
+        { method: "POST", json: { message: content } },
       );
       const createdComment = data.comment;
       if (!createdComment) throw new Error(t("club.detail.errors.noMessage"));
@@ -345,10 +358,7 @@ export default function ActivityDetailPage({
   );
   const totalRegistrations = activity
     ? activity.recurrenceSeriesId
-      ? recurringOccurrences.reduce(
-          (total, occurrence) => total + occurrence.participants.length,
-          0,
-        )
+      ? recurringOccurrences[0]?.participants.length ?? 0
       : activity.participants.length
     : 0;
   const heroDateObj =
@@ -565,7 +575,16 @@ export default function ActivityDetailPage({
                         [...activity.comments]
                           .sort((first, second) => first.createdAt.localeCompare(second.createdAt))
                           .map((comment) => (
-                            <article className="activity-chat-message" key={comment.id}>
+                            <article
+                              className={`activity-chat-message${
+                                user &&
+                                comment.authorName &&
+                                isOwnParticipant(user.displayName, comment.authorName)
+                                  ? " is-own"
+                                  : ""
+                              }`}
+                              key={comment.id}
+                            >
                               <strong className="activity-chat-author">
                                 {comment.authorName ?? t("club.detail.chat.unknownAuthor")}
                               </strong>
@@ -588,17 +607,18 @@ export default function ActivityDetailPage({
                       <>
                         {chatError && <p className="modal-error" role="alert">{chatError}</p>}
                         <form className="activity-chat-form" onSubmit={sendMessage}>
-                          <textarea
+                          <EmojiTextField
                             aria-label={t("club.detail.chat.messageLabel")}
                             value={message}
-                            onChange={(event) => setMessage(event.target.value)}
+                            onChange={setMessage}
                             placeholder={t("club.detail.chat.placeholder")}
-                            minLength={2}
                             maxLength={1000}
                             rows={2}
-                            required
+                            multiline
+                            autoResize
+                            onKeyDown={submitChatOnEnter}
                           />
-                          <button className="button-primary" type="submit" disabled={chatLoading}>
+                          <button className="button-primary" type="submit" disabled={chatLoading || !message.trim()}>
                             {chatLoading ? t("club.detail.chat.sending") : t("club.detail.chat.send")}
                           </button>
                         </form>
@@ -803,10 +823,17 @@ export default function ActivityDetailPage({
                                 </strong>
                                 <span className="repeat-participant-names">
                                   {occurrence.participants.map((participant) => (
-                                    <span key={participant}>
+                                    <span
+                                      className={
+                                        user && isOwnParticipant(user.displayName, participant)
+                                          ? "is-own"
+                                          : undefined
+                                      }
+                                      key={participant}
+                                    >
                                       {participant}
                                       {user && isOwnParticipant(user.displayName, participant) && <button
-                                        className="remove-member-button"
+                                        className="remove-member-button is-cancel"
                                         type="button"
                                         aria-label={t("club.detail.sidebar.removeFromDay", { name: participant, day: occurrenceDay })}
                                         disabled={actionLoading}
@@ -817,7 +844,7 @@ export default function ActivityDetailPage({
                                           )
                                         }
                                       >
-                                        ×
+                                        {t("club.detail.join.cancelMember")}
                                       </button>}
                                     </span>
                                   ))}
@@ -834,19 +861,26 @@ export default function ActivityDetailPage({
                     ) : activity.participants.length ? (
                       <ul className="social-member-list">
                         {activity.participants.map((participant, index) => (
-                          <li key={`${activity.id}-${participant}`}>
+                          <li
+                            className={
+                              user && isOwnParticipant(user.displayName, participant)
+                                ? "is-own"
+                                : undefined
+                            }
+                            key={`${activity.id}-${participant}`}
+                          >
                             <span className={`member-avatar member-avatar-${index % 4}`}>
                               {participant.charAt(0).toLocaleUpperCase(intlLocale)}
                             </span>
                             <span>{participant}</span>
                             {user && isOwnParticipant(user.displayName, participant) && <button
-                              className="remove-member-button"
+                              className="remove-member-button is-cancel"
                               type="button"
                               aria-label={t("club.detail.sidebar.removeFromActivity", { name: participant })}
                               disabled={actionLoading}
                               onClick={() => void removeParticipant(participant)}
                             >
-                              ×
+                              {t("club.detail.join.cancelMember")}
                             </button>}
                           </li>
                         ))}

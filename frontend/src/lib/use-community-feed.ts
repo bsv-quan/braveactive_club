@@ -60,6 +60,7 @@ function applyEvent(
     case "comment.deleted":
       return posts.map((p) => (p.id === event.postId ? { ...p, commentCount: event.commentCount } : p));
     case "comment.updated":
+    case "comment.reaction":
     case "notification.created":
     case "presence.changed":
       return posts;

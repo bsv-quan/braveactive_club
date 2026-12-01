@@ -595,8 +595,8 @@ async def add_activity_comment(
     db: AsyncSession, activity_id: uuid.UUID, raw_message: str, user: User
 ) -> ActivityCommentOut:
     message = raw_message.strip()
-    if not 2 <= len(message) <= 1000:
-        raise AppError("Nội dung bình luận cần từ 2 đến 1000 ký tự.", 400)
+    if not 1 <= len(message) <= 1000:
+        raise AppError("Nội dung bình luận cần từ 1 đến 1000 ký tự.", 400)
     await get_activity_or_404(db, activity_id)
     comment = ActivityComment(
         activity_id=activity_id,

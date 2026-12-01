@@ -1,7 +1,7 @@
 "use client";
 
 import { Smile } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
 
 const EMOJIS = ["😀", "😃", "😄", "😁", "😂", "😊", "😍", "🥰", "😘", "😉", "😎", "🤔", "😢", "😭", "😡", "👍", "👏", "🙏", "❤️", "🎉", "🔥", "💪", "⚽", "🏸"];
@@ -35,6 +35,7 @@ type Props = {
   className?: string;
   autoFocus?: boolean;
   autoResize?: boolean;
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
 };
 
 /** Controlled text field with an emoji picker and common emoticon conversion. */
@@ -49,6 +50,7 @@ export function EmojiTextField({
   className,
   autoFocus,
   autoResize = false,
+  onKeyDown,
 }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -108,6 +110,7 @@ export function EmojiTextField({
           rows={rows}
           aria-label={ariaLabel}
           autoFocus={autoFocus}
+          onKeyDown={onKeyDown}
           style={autoResize ? { overflow: "hidden", resize: "none" } : undefined}
         />
       ) : (
@@ -120,6 +123,7 @@ export function EmojiTextField({
           maxLength={maxLength}
           aria-label={ariaLabel}
           autoFocus={autoFocus}
+          onKeyDown={onKeyDown}
         />
       )}
       <button

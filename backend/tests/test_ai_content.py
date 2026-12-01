@@ -793,9 +793,12 @@ async def test_comment_on_approved_ai_post_gets_automatic_ai_reply(client, monke
         headers=member_csrf,
     )
     assert response.status_code == 201, response.text
-    assert response.json()["commentCount"] == 2
+    assert response.json()["commentCount"] == 1
+    request.assert_not_awaited()
+    await ai_content.run_due_ai_comment_replies()
     comments = (await client.get(f"/api/posts/{post_id}/comments")).json()
     assert [comment["author"]["displayName"] for comment in comments] == ["Member", "braveActive AI"]
+    assert comments[1]["parentCommentId"] == comments[0]["id"]
     async with SessionFactory() as db:
         log = await db.scalar(select(AICommentReplyLog))
     assert log.status == "replied"
@@ -804,6 +807,27 @@ async def test_comment_on_approved_ai_post_gets_automatic_ai_reply(client, monke
     assert request.await_count == 2
     assert request.await_args_list[0].kwargs["schema_name"] == "ai_comment_reply_decision"
     assert request.await_args_list[1].kwargs["schema_name"] == "ai_comment_reply_grounding"
+
+    thread_reply = await client.post(
+        f"/api/posts/{post_id}/comments",
+        json={"content": "Mình bổ sung thêm một ý.", "parentCommentId": comments[0]["id"]},
+        headers=member_csrf,
+    )
+    assert thread_reply.status_code == 201
+    assert thread_reply.json()["comment"]["parentCommentId"] == comments[0]["id"]
+    nested_reply = await client.post(
+        f"/api/posts/{post_id}/comments",
+        json={"content": "Trả lời lồng sâu.", "parentCommentId": thread_reply.json()["comment"]["id"]},
+        headers=member_csrf,
+    )
+    assert nested_reply.status_code == 400
+    liked = await client.put(
+        f"/api/posts/{post_id}/comments/{comments[0]['id']}/reactions/like",
+        json={"active": True},
+        headers=member_csrf,
+    )
+    assert liked.status_code == 200
+    assert liked.json()["reactedByMe"] is True
 
     await client.post("/api/auth/logout", headers=member_csrf)
     admin_login = await client.post(
@@ -820,7 +844,7 @@ async def test_comment_on_approved_ai_post_gets_automatic_ai_reply(client, monke
     )
     assert removed.status_code == 200
     assert removed.json()["status"] == "reply_removed"
-    assert len((await client.get(f"/api/posts/{post_id}/comments")).json()) == 1
+    assert len((await client.get(f"/api/posts/{post_id}/comments")).json()) == 2
 
 
 async def test_morning_digest_summarizes_the_ten_newest_unique_rss_articles(monkeypatch):
@@ -896,6 +920,8 @@ async def test_ai_comment_pipeline_skips_unrelated_comments_and_records_decision
 
     assert response.status_code == 201
     assert response.json()["commentCount"] == 1
+    request.assert_not_awaited()
+    await ai_content.run_due_ai_comment_replies()
     request.assert_awaited_once()
     assert request.await_args_list[0].kwargs["schema_name"] == "ai_comment_reply_decision"
     async with SessionFactory() as db:
@@ -903,6 +929,9 @@ async def test_ai_comment_pipeline_skips_unrelated_comments_and_records_decision
     assert log.status == "skipped"
     assert log.decision == "skip"
     assert log.reply_content is None
+    comment = (await client.get(f"/api/posts/{post_id}/comments")).json()[0]
+    assert comment["eyesCount"] == 1
+    assert comment["eyesByAi"] is True
 
 
 async def test_regular_post_comments_do_not_call_openai(client, monkeypatch):
@@ -945,7 +974,7 @@ async def test_comment_on_ai_post_succeeds_when_openai_key_is_missing(client, mo
     assert len(comments) == 1
     async with SessionFactory() as db:
         log = await db.scalar(select(AICommentReplyLog))
-    assert log.status == "unavailable"
+    assert log.status == "queued"
 
 
 async def promote_admin():

@@ -6,8 +6,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from sqlalchemy.exc import SQLAlchemyError
-
 from app.api.deps import SESSION_COOKIE, DbSession, CurrentUser, OptionalUser
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -16,6 +14,7 @@ from app.schemas.community import (
     CommentCreate,
     CommentCreated,
     CommentOut,
+    CommentReactionOut,
     LikeOut,
     LinkPreviewOut,
     PostCategory,
@@ -25,6 +24,7 @@ from app.schemas.community import (
     PostShareSlackRequest,
     PostUpdate,
     CommentUpdate,
+    CommentReactionUpdate,
 )
 from app.schemas.feedback import FeedbackCreate, FeedbackOut
 from app.schemas.notifications import MarkNotificationsRead, NotificationPage
@@ -567,14 +567,20 @@ async def unlike_post(post_id: uuid.UUID, db: DbSession, user: CurrentUser):
 
 
 @router.get("/posts/{post_id}/comments", response_model=list[CommentOut])
-async def list_comments(post_id: uuid.UUID, db: DbSession):
-    return await community.list_comments(db, post_id)
+async def list_comments(post_id: uuid.UUID, db: DbSession, user: OptionalUser):
+    return await community.list_comments(db, post_id, user)
 
 
 @router.post("/posts/{post_id}/comments", response_model=CommentCreated, status_code=201)
 async def create_comment(post_id: uuid.UUID, body: CommentCreate, db: DbSession, user: CurrentUser):
     enforce_limit(f"comment:{user.id}", 60, 3600)
-    comment, count = await community.add_comment(db, user, post_id, body.content)
+    comment, count = await community.add_comment(
+        db, user, post_id, body.content, body.parent_comment_id
+    )
+    await ai_content.enqueue_ai_comment_reply(
+        db, post_id, user, comment.id, comment.content
+    )
+    await db.commit()
     notice_recipients = await notifications.notify_comment_created(db, user, post_id, body.content)
     for recipient_id, unread_count in notice_recipients:
         await publish_to_user(str(recipient_id), "notification.created", unreadCount=unread_count)
@@ -584,20 +590,40 @@ async def create_comment(post_id: uuid.UUID, body: CommentCreate, db: DbSession,
         commentCount=count,
         comment=comment.model_dump(mode="json", by_alias=True),
     )
-    try:
-        reply = await ai_content.reply_to_comment(db, post_id, user, comment)
-    except (AppError, SQLAlchemyError):
-        logger.exception("Could not save an AI reply for post_id=%s", post_id)
-        reply = None
-    if reply:
-        ai_comment, count = reply
-        await publish(
-            "comment.created",
-            postId=str(post_id),
-            commentCount=count,
-            comment=ai_comment.model_dump(mode="json", by_alias=True),
-        )
     return CommentCreated(comment=comment, comment_count=count)
+
+
+@router.put(
+    "/posts/{post_id}/comments/{comment_id}/reactions/{reaction}",
+    response_model=CommentReactionOut,
+)
+async def set_comment_reaction(
+    post_id: uuid.UUID,
+    comment_id: uuid.UUID,
+    reaction: str,
+    body: CommentReactionUpdate,
+    db: DbSession,
+    user: CurrentUser,
+):
+    enforce_limit(f"comment-reaction:{user.id}", 240, 60)
+    count, reacted = await community.set_comment_reaction(
+        db, user, post_id, comment_id, reaction, body.active
+    )
+    await publish(
+        "comment.reaction",
+        postId=str(post_id),
+        commentId=str(comment_id),
+        reaction=reaction,
+        count=count,
+        active=reacted,
+        userId=str(user.id),
+    )
+    return CommentReactionOut(
+        comment_id=comment_id,
+        reaction=reaction,
+        reaction_count=count,
+        reacted_by_me=reacted,
+    )
 
 
 @router.delete("/posts/{post_id}/comments/{comment_id}")

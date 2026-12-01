@@ -16,6 +16,8 @@ const PAGE_SIZE = 50;
 type StatusFilter = AICommentReplyStatus | "all";
 
 const STATUS_KEYS = {
+  queued: "admin.aiCommentReplies.queued",
+  processing: "admin.aiCommentReplies.processing",
   replied: "admin.aiCommentReplies.replied",
   skipped: "admin.aiCommentReplies.skipped",
   failed: "admin.aiCommentReplies.failed",
@@ -156,7 +158,9 @@ export function AdminAICommentRepliesPanel() {
                         ? "is-success"
                         : item.status === "skipped"
                           ? "is-muted"
-                          : item.status === "reply_removed"
+                          : item.status === "reply_removed" ||
+                              item.status === "queued" ||
+                              item.status === "processing"
                             ? "is-warning"
                             : "is-danger"
                     }`}
@@ -199,6 +203,20 @@ export function AdminAICommentRepliesPanel() {
                 <div className="admin-ai-comment-reply">
                   <strong>{t("admin.aiCommentReplies.aiReply")}</strong>
                   <p>{item.replyContent}</p>
+                </div>
+              ) : null}
+              {item.sourceUrls.length ? (
+                <div>
+                  <strong>{t("admin.aiCommentReplies.sources")}</strong>
+                  <ul>
+                    {item.sourceUrls.map((url) => (
+                      <li key={url}>
+                        <a href={url} target="_blank" rel="noreferrer">
+                          {url}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               ) : null}
             </div>

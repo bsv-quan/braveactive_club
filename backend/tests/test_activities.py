@@ -99,6 +99,13 @@ async def test_activity_lifecycle_and_duplicate(client):
     )
     assert comment.status_code == 201
     assert comment.json()["comment"]["authorName"] == "Alice"
+    emoji_comment = await client.post(
+        f"/api/activities/{activity_id}/comments",
+        json={"message": "🙂"},
+        headers=csrf,
+    )
+    assert emoji_comment.status_code == 201
+    assert emoji_comment.json()["comment"]["message"] == "🙂"
 
     listed = (await client.get("/api/activities")).json()["activities"]
     scheduled = next(activity for activity in listed if activity["id"] == activity_id)

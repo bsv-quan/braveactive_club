@@ -1,5 +1,7 @@
 """Community (social feed) models."""
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
 
@@ -49,14 +51,34 @@ class PostLike(Base):
 
 class PostComment(Base):
     __tablename__ = "post_comments"
+    __table_args__ = (
+        Index("ix_post_comments_post_parent_created", "post_id", "parent_comment_id", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     post_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("posts.id", ondelete="CASCADE"), index=True)
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    parent_comment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("post_comments.id", ondelete="CASCADE")
+    )
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     author: Mapped[User] = relationship(lazy="joined")
+    parent: Mapped[PostComment | None] = relationship(remote_side="PostComment.id")
+
+
+class PostCommentReaction(Base):
+    __tablename__ = "post_comment_reactions"
+
+    comment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("post_comments.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    reaction: Mapped[str] = mapped_column(String(16), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Feedback(Base):
