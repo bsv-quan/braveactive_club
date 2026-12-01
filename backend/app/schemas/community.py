@@ -64,13 +64,19 @@ class PostPage(CamelModel):
 class CommentOut(CamelModel):
     id: uuid.UUID
     post_id: uuid.UUID
+    parent_comment_id: uuid.UUID | None = None
     author: AuthorOut
     content: str
     created_at: datetime
+    like_count: int = 0
+    liked_by_me: bool = False
+    eyes_count: int = 0
+    eyes_by_ai: bool = False
 
 
 class CommentCreate(CamelModel):
     content: str = Field(min_length=1, max_length=1000)
+    parent_comment_id: uuid.UUID | None = None
 
     @field_validator("content")
     @classmethod
@@ -130,3 +136,14 @@ class PostShareSlackRequest(CamelModel):
 class CommentCreated(CamelModel):
     comment: CommentOut
     comment_count: int
+
+
+class CommentReactionOut(CamelModel):
+    comment_id: uuid.UUID
+    reaction: Literal["like", "eyes"]
+    reaction_count: int
+    reacted_by_me: bool
+
+
+class CommentReactionUpdate(CamelModel):
+    active: bool

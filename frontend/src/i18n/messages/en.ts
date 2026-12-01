@@ -142,6 +142,8 @@ const en: Messages = {
       historyNote: "Each comment on a braveActive AI post is analyzed to decide whether to reply or skip. History is recorded from this feature's deployment.",
       filterLabel: "Filter by status",
       all: "All statuses",
+      queued: "Queued",
+      processing: "Analyzing",
       replied: "Replied",
       skipped: "Skipped",
       failed: "Analysis failed",
@@ -152,6 +154,7 @@ const en: Messages = {
       postContext: "Post content",
       decisionReason: "AI analysis",
       aiReply: "AI reply",
+      sources: "Sources",
       removeReply: "Remove reply",
       removeTitle: "Remove AI comment?",
       removeConfirm: "The AI comment will be deleted from the post. Its history and reply text will remain recorded.",
@@ -864,6 +867,11 @@ const en: Messages = {
       cancelEdit: "Cancel",
       deleteConfirm: "Are you sure you want to delete this comment?",
       loadError: "Could not load comments.",
+      like: "Like",
+      reply: "Reply",
+      replyPlaceholder: "Write a reply...",
+      moreActions: "Comment options",
+      readByAi: "AI has read this comment",
     },
   },
   club: {
@@ -1096,7 +1104,7 @@ const en: Messages = {
       },
     },
     detail: {
-      back: "← Back to activities",
+      back: "Back to activities",
       loading: "Loading activity...",
       backToList: "Back to activities",
       defaultDescription: "Join in and connect with the club.",
@@ -1176,6 +1184,7 @@ const en: Messages = {
         confirm: "Confirm",
         join: "Join",
         cancelRegistration: "Cancel registration",
+        cancelMember: "Cancel",
       },
       chat: {
         kicker: "SHARED SPACE",
@@ -1200,7 +1209,7 @@ const en: Messages = {
       about: {
         kicker: "ABOUT THE ACTIVITY",
         defaultDescription: "A braveActive community activity.",
-        registrations: "sign-ups from today",
+        registrations: "people signed up for the next date",
         messages: "messages",
       },
       errors: {

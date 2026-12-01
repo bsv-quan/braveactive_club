@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.permissions import can_manage
-from app.models import Post, PostComment, PostLike, User
+from app.models import Post, PostComment, PostCommentReaction, PostLike, User
 from app.schemas.community import (
     POST_CATEGORIES,
     AuthorOut,
@@ -425,10 +425,18 @@ async def list_post_likes(
     ]
 
 
-def to_comment_out(comment: PostComment) -> CommentOut:
+def to_comment_out(
+    comment: PostComment,
+    *,
+    like_count: int = 0,
+    liked_by_me: bool = False,
+    eyes_count: int = 0,
+    eyes_by_ai: bool = False,
+) -> CommentOut:
     return CommentOut(
         id=comment.id,
         post_id=comment.post_id,
+        parent_comment_id=comment.parent_comment_id,
         author=AuthorOut(
             id=comment.author.id,
             display_name=comment.author.display_name,
@@ -436,10 +444,18 @@ def to_comment_out(comment: PostComment) -> CommentOut:
         ),
         content=comment.content,
         created_at=comment.created_at,
+        like_count=like_count,
+        liked_by_me=liked_by_me,
+        eyes_count=eyes_count,
+        eyes_by_ai=eyes_by_ai,
     )
 
 
-async def list_comments(db: AsyncSession, post_id: uuid.UUID) -> list[CommentOut]:
+async def list_comments(
+    db: AsyncSession,
+    post_id: uuid.UUID,
+    viewer: User | None = None,
+) -> list[CommentOut]:
     if not await db.scalar(
         select(Post.id).where(Post.id == post_id, Post.hidden.is_(False), Post.approved.is_(True))
     ):
@@ -447,20 +463,128 @@ async def list_comments(db: AsyncSession, post_id: uuid.UUID) -> list[CommentOut
     rows = await db.scalars(
         select(PostComment).where(PostComment.post_id == post_id).order_by(PostComment.created_at).limit(500)
     )
-    return [to_comment_out(comment) for comment in rows.unique()]
+    comments = list(rows.unique())
+    if not comments:
+        return []
+    reactions = (
+        await db.execute(
+            select(PostCommentReaction.comment_id, PostCommentReaction.user_id, PostCommentReaction.reaction)
+            .where(PostCommentReaction.comment_id.in_([comment.id for comment in comments]))
+        )
+    ).all()
+    ai_user_id = await db.scalar(select(User.id).where(User.email == "braveactive-ai@bravesoft.com.vn"))
+    counts: dict[tuple[uuid.UUID, str], int] = {}
+    own_reactions: set[tuple[uuid.UUID, str]] = set()
+    ai_eye_comments: set[uuid.UUID] = set()
+    for comment_id, user_id, reaction in reactions:
+        key = (comment_id, reaction)
+        counts[key] = counts.get(key, 0) + 1
+        if viewer is not None and user_id == viewer.id:
+            own_reactions.add(key)
+        if user_id == ai_user_id and reaction == "eyes":
+            ai_eye_comments.add(comment_id)
+    return [
+        to_comment_out(
+            comment,
+            like_count=counts.get((comment.id, "like"), 0),
+            liked_by_me=(comment.id, "like") in own_reactions,
+            eyes_count=counts.get((comment.id, "eyes"), 0),
+            eyes_by_ai=comment.id in ai_eye_comments,
+        )
+        for comment in comments
+    ]
 
 
-async def add_comment(db: AsyncSession, user: User, post_id: uuid.UUID, content: str) -> tuple[CommentOut, int]:
+async def add_comment(
+    db: AsyncSession,
+    user: User,
+    post_id: uuid.UUID,
+    content: str,
+    parent_comment_id: uuid.UUID | None = None,
+) -> tuple[CommentOut, int]:
     if not await db.scalar(
         select(Post.id).where(Post.id == post_id, Post.hidden.is_(False), Post.approved.is_(True))
     ):
         raise AppError("Không tìm thấy bài đăng.", 404)
-    comment = PostComment(post_id=post_id, author_id=user.id, content=content)
+    if parent_comment_id is not None:
+        parent = await db.get(PostComment, parent_comment_id)
+        if parent is None or parent.post_id != post_id:
+            raise AppError("Không tìm thấy bình luận cha trong bài viết này.", 404)
+        if parent.parent_comment_id is not None:
+            raise AppError("Chỉ có thể trả lời bình luận gốc để giữ một cấp chủ đề.", 400)
+    comment = PostComment(
+        post_id=post_id,
+        author_id=user.id,
+        parent_comment_id=parent_comment_id,
+        content=content,
+    )
     db.add(comment)
-    await db.commit()
+    await db.flush()
     await db.refresh(comment, attribute_names=["author"])
     count = await db.scalar(select(func.count()).select_from(PostComment).where(PostComment.post_id == post_id))
     return to_comment_out(comment), count or 0
+
+
+async def set_comment_reaction(
+    db: AsyncSession,
+    user: User,
+    post_id: uuid.UUID,
+    comment_id: uuid.UUID,
+    reaction: str,
+    active: bool,
+) -> tuple[int, bool]:
+    comment = await db.scalar(
+        select(PostComment)
+        .join(Post, Post.id == PostComment.post_id)
+        .where(
+            PostComment.id == comment_id,
+            PostComment.post_id == post_id,
+            Post.hidden.is_(False),
+            Post.approved.is_(True),
+        )
+    )
+    if comment is None:
+        raise AppError("Không tìm thấy bình luận.", 404)
+    if reaction != "like":
+        raise AppError("Chỉ hỗ trợ reaction thích từ người dùng.", 400)
+    if active:
+        statement = (
+            pg_insert(PostCommentReaction)
+            .values(comment_id=comment_id, user_id=user.id, reaction=reaction)
+            .on_conflict_do_nothing(
+                index_elements=[
+                    PostCommentReaction.comment_id,
+                    PostCommentReaction.user_id,
+                    PostCommentReaction.reaction,
+                ]
+            )
+        )
+        await db.execute(statement)
+    else:
+        await db.execute(
+            delete(PostCommentReaction).where(
+                PostCommentReaction.comment_id == comment_id,
+                PostCommentReaction.user_id == user.id,
+                PostCommentReaction.reaction == reaction,
+            )
+        )
+    await db.commit()
+    count = await db.scalar(
+        select(func.count())
+        .select_from(PostCommentReaction)
+        .where(
+            PostCommentReaction.comment_id == comment_id,
+            PostCommentReaction.reaction == reaction,
+        )
+    )
+    reacted = await db.scalar(
+        select(PostCommentReaction.comment_id).where(
+            PostCommentReaction.comment_id == comment_id,
+            PostCommentReaction.user_id == user.id,
+            PostCommentReaction.reaction == reaction,
+        )
+    )
+    return count or 0, reacted is not None
 
 
 async def delete_comment(db: AsyncSession, user: User, post_id: uuid.UUID, comment_id: uuid.UUID) -> int:
@@ -471,7 +595,11 @@ async def delete_comment(db: AsyncSession, user: User, post_id: uuid.UUID, comme
         raise AppError("Không tìm thấy bình luận.", 404)
     if not can_manage(user, comment.author_id):
         raise AppError("Bạn không có quyền xóa bình luận này.", 403)
-    await db.delete(comment)
+    await db.execute(
+        delete(PostComment).where(
+            or_(PostComment.id == comment_id, PostComment.parent_comment_id == comment_id)
+        )
+    )
     await db.commit()
     count = await db.scalar(select(func.count()).select_from(PostComment).where(PostComment.post_id == post_id))
     return count or 0

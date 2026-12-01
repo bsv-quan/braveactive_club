@@ -18,6 +18,7 @@ from app.core.middleware import BodySizeLimitMiddleware, OriginCheckMiddleware, 
 from app.db.session import SessionFactory
 from app.services.activities import run_recurrence_job
 from app.services.ai_post_scheduler import run_due_ai_post_slots
+from app.services.ai_content import run_due_ai_comment_replies
 from app.services.post_category_migration import backfill_post_categories
 from app.services.slack_notifications import run_due_slack_notifications
 
@@ -25,6 +26,7 @@ logger = logging.getLogger("app")
 RECURRENCE_INTERVAL_SECONDS = 6 * 3600
 AI_POST_SCHEDULE_INTERVAL_SECONDS = 30
 SLACK_SCHEDULE_INTERVAL_SECONDS = 30
+AI_COMMENT_REPLY_INTERVAL_SECONDS = 5
 
 
 async def _recurrence_loop() -> None:
@@ -65,6 +67,18 @@ async def _slack_schedule_loop() -> None:
         await asyncio.sleep(SLACK_SCHEDULE_INTERVAL_SECONDS)
 
 
+async def _ai_comment_reply_loop() -> None:
+    logger.info("AI comment reply worker started")
+    while True:
+        try:
+            await run_due_ai_comment_replies()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("AI comment reply worker tick failed")
+        await asyncio.sleep(AI_COMMENT_REPLY_INTERVAL_SECONDS)
+
+
 async def _post_category_backfill_once() -> None:
     """Scan uncategorized or unchecked posts on startup using AI (with safe fallback)."""
     try:
@@ -87,6 +101,7 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(_recurrence_loop()),
         asyncio.create_task(_ai_post_schedule_loop()),
         asyncio.create_task(_slack_schedule_loop()),
+        asyncio.create_task(_ai_comment_reply_loop()),
     ]
     if "PYTEST_CURRENT_TEST" not in os.environ:
         tasks.append(asyncio.create_task(_post_category_backfill_once()))

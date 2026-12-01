@@ -142,6 +142,8 @@ const ja: Messages = {
       historyNote: "braveActive AIの投稿への各コメントを分析し、返信するかスキップするかを判断します。履歴は機能導入後から記録されます。",
       filterLabel: "状態で絞り込む",
       all: "すべての状態",
+      queued: "処理待ち",
+      processing: "分析中",
       replied: "返信済み",
       skipped: "スキップ",
       failed: "分析失敗",
@@ -152,6 +154,7 @@ const ja: Messages = {
       postContext: "投稿内容",
       decisionReason: "AI分析",
       aiReply: "AIの返信",
+      sources: "参照元",
       removeReply: "返信を削除",
       removeTitle: "AIコメントを削除しますか？",
       removeConfirm: "投稿からAIコメントを削除します。履歴と返信内容は保存されます。",
@@ -864,6 +867,11 @@ const ja: Messages = {
       cancelEdit: "キャンセル",
       deleteConfirm: "このコメントを削除してもよろしいですか？",
       loadError: "コメントを読み込めませんでした。",
+      like: "いいね",
+      reply: "返信",
+      replyPlaceholder: "返信を書く...",
+      moreActions: "コメントのオプション",
+      readByAi: "AIがこのコメントを確認しました",
     },
   },
   club: {
@@ -1094,7 +1102,7 @@ const ja: Messages = {
       },
     },
     detail: {
-      back: "← 活動に戻る",
+      back: "活動に戻る",
       loading: "活動を読み込み中...",
       backToList: "活動一覧へ",
       defaultDescription: "参加して、クラブとつながりましょう。",
@@ -1174,6 +1182,7 @@ const ja: Messages = {
         confirm: "確認",
         join: "参加する",
         cancelRegistration: "参加をキャンセル",
+        cancelMember: "キャンセル",
       },
       chat: {
         kicker: "みんなの広場",
@@ -1198,7 +1207,7 @@ const ja: Messages = {
       about: {
         kicker: "活動について",
         defaultDescription: "braveActive のコミュニティ活動です。",
-        registrations: "件の登録（今日以降）",
+        registrations: "次回の参加登録者",
         messages: "件のメッセージ",
       },
       errors: {

@@ -32,10 +32,16 @@ export type CommunityPost = {
 export type PostComment = {
   id: string;
   postId: string;
+  parentCommentId: string | null;
   author: PostAuthor;
   content: string;
   createdAt: string;
+  likeCount: number;
+  likedByMe: boolean;
+  eyesCount: number;
+  eyesByAi: boolean;
 };
+export type CommentReaction = "like" | "eyes";
 
 export type PostPage = { posts: CommunityPost[]; nextCursor: string | null };
 export type FeedbackItem = {
@@ -47,6 +53,8 @@ export type FeedbackItem = {
 };
 export type FeedbackPage = { feedback: FeedbackItem[]; hasMore: boolean };
 export type AICommentReplyStatus =
+  | "queued"
+  | "processing"
   | "replied"
   | "skipped"
   | "failed"
@@ -65,6 +73,8 @@ export type AICommentReplyHistoryItem = {
   reason: string;
   replyContent: string | null;
   status: AICommentReplyStatus;
+  attemptCount: number;
+  sourceUrls: string[];
   createdAt: string;
 };
 export type AICommentReplyHistoryPage = {
@@ -248,6 +258,15 @@ export type FeedEvent =
   | { type: "comment.created"; postId: string; commentCount: number; comment: PostComment }
   | { type: "comment.updated"; postId: string; comment: PostComment }
   | { type: "comment.deleted"; postId: string; commentId: string; commentCount: number }
+  | {
+      type: "comment.reaction";
+      postId: string;
+      commentId: string;
+      reaction: CommentReaction;
+      count: number;
+      active: boolean;
+      userId: string;
+    }
   | { type: "notification.created"; unreadCount: number }
   | { type: "presence.changed"; userId: string; online: boolean };
 
@@ -474,12 +493,17 @@ export const communityApi = {
 
   listComments: (postId: string) => apiJson<PostComment[]>(`/api/posts/${postId}/comments`, { cache: "no-store" }),
 
-  addComment: (postId: string, content: string) =>
+  addComment: (postId: string, content: string, parentCommentId: string | null = null) =>
     apiJson<{ comment: PostComment; commentCount: number }>(`/api/posts/${postId}/comments`, {
       method: "POST",
-      json: { content },
+      json: { content, parentCommentId },
     }),
 
+  setCommentReaction: (postId: string, commentId: string, reaction: CommentReaction, active: boolean) =>
+    apiJson<{ commentId: string; reaction: CommentReaction; reactionCount: number; reactedByMe: boolean }>(
+      `/api/posts/${postId}/comments/${commentId}/reactions/${reaction}`,
+      { method: "PUT", json: { active } },
+    ),
   deleteComment: (postId: string, commentId: string) =>
     apiJson<{ commentCount: number }>(`/api/posts/${postId}/comments/${commentId}`, { method: "DELETE" }),
   updateComment: (postId: string, commentId: string, content: string) =>

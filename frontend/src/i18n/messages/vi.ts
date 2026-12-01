@@ -155,6 +155,8 @@ const vi = {
       historyNote: "Mỗi bình luận trên bài của braveActive AI được phân tích để quyết định trả lời hay bỏ qua. Lịch sử được lưu từ khi tính năng này triển khai.",
       filterLabel: "Lọc trạng thái",
       all: "Tất cả trạng thái",
+      queued: "Đang chờ xử lý",
+      processing: "Đang phân tích",
       replied: "Đã trả lời",
       skipped: "Đã bỏ qua",
       failed: "Lỗi phân tích",
@@ -165,6 +167,7 @@ const vi = {
       postContext: "Nội dung bài đăng",
       decisionReason: "Phân tích của AI",
       aiReply: "Câu trả lời của AI",
+      sources: "Nguồn tham khảo",
       removeReply: "Gỡ câu trả lời",
       removeTitle: "Gỡ bình luận AI?",
       removeConfirm: "Bình luận AI sẽ bị xóa khỏi bài đăng. Lịch sử và nội dung câu trả lời vẫn được lưu.",
@@ -867,6 +870,11 @@ const vi = {
       cancelEdit: "Hủy",
       deleteConfirm: "Bạn chắc chắn muốn xóa bình luận này?",
       loadError: "Không thể tải bình luận.",
+      like: "Thích",
+      reply: "Trả lời",
+      replyPlaceholder: "Viết câu trả lời...",
+      moreActions: "Tùy chọn bình luận",
+      readByAi: "AI đã đọc bình luận này",
     },
   },
   club: {
@@ -1100,7 +1108,7 @@ const vi = {
       },
     },
     detail: {
-      back: "← Quay lại hoạt động",
+      back: "Quay lại hoạt động",
       loading: "Đang tải hoạt động...",
       backToList: "Về danh sách hoạt động",
       defaultDescription: "Cùng tham gia và kết nối với câu lạc bộ.",
@@ -1180,6 +1188,7 @@ const vi = {
         confirm: "Xác nhận",
         join: "Tham gia",
         cancelRegistration: "Hủy đăng ký",
+        cancelMember: "Huỷ",
       },
       chat: {
         kicker: "KHÔNG GIAN CHUNG",
@@ -1204,7 +1213,7 @@ const vi = {
       about: {
         kicker: "VỀ HOẠT ĐỘNG",
         defaultDescription: "Hoạt động cộng đồng braveActive.",
-        registrations: "lượt đăng ký từ hôm nay",
+        registrations: "người đăng ký kỳ gần nhất",
         messages: "tin nhắn",
       },
       errors: {
