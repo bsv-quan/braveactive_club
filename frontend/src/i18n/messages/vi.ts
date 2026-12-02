@@ -245,6 +245,13 @@ const vi = {
       goRegister: "Đăng ký ngay",
       contactAdmin: "Liên hệ quản trị viên để được cấp tài khoản.",
       changePasswordRequired: "Bạn cần đổi mật khẩu tạm thời trước khi tiếp tục.",
+      heroKicker: "CỘNG ĐỒNG BRAVESOFT",
+      heroTitle: "Cùng nhau vận động, kết nối mỗi ngày",
+      heroDescription: "Cập nhật bản tin nội bộ, đăng ký hoạt động thể thao và chinh phục bảng xếp hạng cùng đồng đội.",
+      featureCommunity: "Bản tin & thảo luận cộng đồng",
+      featureActivities: "Lịch hoạt động & vận động giữa giờ",
+      featureGames: "Mini-games & bảng xếp hạng",
+      changeEmail: "Đổi email",
     },
     register: {
       title: "Tạo tài khoản",

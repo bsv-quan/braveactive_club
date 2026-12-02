@@ -242,6 +242,13 @@ const en: Messages = {
       goRegister: "Sign up now",
       contactAdmin: "Contact an administrator to get an account.",
       changePasswordRequired: "You must change your temporary password before continuing.",
+      heroKicker: "BRAVESOFT COMMUNITY",
+      heroTitle: "Move together, connect every day",
+      heroDescription: "Catch up on club news, join sports activities, and climb the arcade leaderboard with teammates.",
+      featureCommunity: "Community news & discussions",
+      featureActivities: "Club activities & workday movement",
+      featureGames: "Mini-games & leaderboard",
+      changeEmail: "Change email",
     },
     register: {
       title: "Create account",

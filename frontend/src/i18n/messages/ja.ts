@@ -242,6 +242,13 @@ const ja: Messages = {
       goRegister: "今すぐ登録",
       contactAdmin: "アカウントの発行について管理者にお問い合わせください。",
       changePasswordRequired: "続行するには、一時パスワードを変更してください。",
+      heroKicker: "BRAVESOFT コミュニティ",
+      heroTitle: "毎日つながり、一緒に動こう",
+      heroDescription: "社内ニュースのチェック、スポーツ活動への参加、ミニゲームのランキング挑戦をひとつの場所で。",
+      featureCommunity: "コミュニティニュース＆交流",
+      featureActivities: "クラブ活動＆リフレッシュ運動",
+      featureGames: "ミニゲーム＆ランキング",
+      changeEmail: "メールを変更",
     },
     register: {
       title: "アカウント作成",
