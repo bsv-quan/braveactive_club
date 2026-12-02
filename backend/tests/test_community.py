@@ -584,17 +584,17 @@ async def test_list_post_likes_returns_likers_and_hides_unapproved_posts(client)
     assert all("likedAt" in item and "id" in item for item in likers)
 
 
-async def test_admins_receive_notifications_for_pending_requests_and_pending_posts(client):
+async def test_admins_receive_notifications_for_pending_posts_and_registration_is_disabled(client):
     await register(client, email="mod_admin@bravesoft.com.vn", name="Mod Admin")
     await promote_to_admin("mod_admin@bravesoft.com.vn")
 
-    # 1. Guest submits a registration request -> admin receives admin_pending_request
+    # Public registration is disabled for this internal application.
     client.cookies.clear()
     reg_req = await client.post(
         "/api/auth/register",
         json={"email": "newcomer@bravesoft.com.vn", "displayName": "Newcomer"},
     )
-    assert reg_req.status_code == 202
+    assert reg_req.status_code == 404
 
     # 2. Regular member submits a pending post -> admin receives admin_pending_post
     member_csrf = await register(client, email="writer@bravesoft.com.vn", name="Club Writer")
@@ -606,7 +606,7 @@ async def test_admins_receive_notifications_for_pending_requests_and_pending_pos
     assert pending_post.status_code == 201
     assert pending_post.json()["approved"] is False
 
-    # Log back in as admin and verify both pending notifications arrived
+    # Log back in as admin and verify the pending-post notification arrived.
     client.cookies.clear()
     login_resp = await client.post(
         "/api/auth/login",
@@ -617,16 +617,12 @@ async def test_admins_receive_notifications_for_pending_requests_and_pending_pos
     assert inbox.status_code == 200
     items = inbox.json()["notifications"]
     kinds = {item["kind"] for item in items}
-    assert "admin_pending_request" in kinds
     assert "admin_pending_post" in kinds
     assert any(
         item["kind"] == "admin_pending_post" and item["postId"] == pending_post.json()["id"]
         for item in items
     )
-    assert any(
-        item["kind"] == "admin_pending_request" and "newcomer@bravesoft.com.vn" in item["context"]
-        for item in items
-    )
+    assert "admin_pending_request" not in kinds
 
 
 async def test_share_post_to_slack_uses_configured_webhook(client, monkeypatch):

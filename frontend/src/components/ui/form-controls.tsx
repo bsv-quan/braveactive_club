@@ -1,8 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { AlertCircle, Check, CheckCircle2, Copy, Eye, EyeOff } from "lucide-react";
-import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
-import { reportGlobalError } from "@/lib/api/client";
 
 type TextFieldProps = InputHTMLAttributes<HTMLInputElement> & {
   label: string;
@@ -87,11 +86,6 @@ type AlertProps = { tone: "error" | "success"; children: React.ReactNode };
 /** Inline feedback banner (errors are announced to screen readers). */
 export function Alert({ tone, children }: AlertProps) {
   const Icon = tone === "error" ? AlertCircle : CheckCircle2;
-  useEffect(() => {
-    if (tone === "error" && typeof children === "string") {
-      reportGlobalError(children);
-    }
-  }, [children, tone]);
 
   return (
     <div className={`ui-alert ui-alert-${tone}`} role={tone === "error" ? "alert" : "status"}>

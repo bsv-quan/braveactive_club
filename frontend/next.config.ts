@@ -52,6 +52,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: "/api/:path*", destination: `${backendUrl}/api/:path*` },
+      { source: "/sso/:path*", destination: `${backendUrl}/api/auth/sso/:path*` },
       { source: "/media/:path*", destination: `${backendUrl}/media/:path*` },
     ];
   },

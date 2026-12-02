@@ -10,7 +10,7 @@ type AuthContextValue = {
   /** True until the first `/api/auth/me` response arrives. */
   loading: boolean;
   login: (email: string, password: string) => Promise<AuthUser | null>;
-  register: (email: string, displayName: string) => Promise<{ message: string }>;
+  completeSsoMigration: () => Promise<AuthUser | null>;
   changePassword: (password: string) => Promise<AuthUser | null>;
   updateProfile: (displayName: string) => Promise<AuthUser | null>;
   uploadAvatar: (image: File) => Promise<AuthUser | null>;
@@ -54,7 +54,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applySession],
   );
 
-  const register = useCallback(async (email: string, displayName: string) => authApi.register(email, displayName), []);
+  const completeSsoMigration = useCallback(async () => {
+    const session = await authApi.confirmSsoMigration();
+    applySession(session);
+    return session.user;
+  }, [applySession]);
 
   const changePassword = useCallback(
     async (password: string) => {
@@ -84,13 +88,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applySession]);
 
   const logout = useCallback(async () => {
-    await authApi.logout().catch(() => undefined);
+    const result = await authApi.logout().catch(() => null);
     applySession({ user: null, csrfToken: null });
-  }, [applySession]);
+    if (result?.redirectUrl) {
+      window.location.assign(result.redirectUrl);
+      return;
+    }
+    router.replace("/community");
+    router.refresh();
+  }, [applySession, router]);
 
   const value = useMemo(
-    () => ({ user, loading, login, register, changePassword, updateProfile, uploadAvatar, removeAvatar, logout }),
-    [user, loading, login, register, changePassword, updateProfile, uploadAvatar, removeAvatar, logout],
+    () => ({
+      user,
+      loading,
+      login,
+      completeSsoMigration,
+      changePassword,
+      updateProfile,
+      uploadAvatar,
+      removeAvatar,
+      logout,
+    }),
+    [user, loading, login, completeSsoMigration, changePassword, updateProfile, uploadAvatar, removeAvatar, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

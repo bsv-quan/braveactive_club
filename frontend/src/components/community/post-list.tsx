@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import type { CommunityPost, PostCategory } from "@/lib/api/community";
 import type { CommunityFeedFilter } from "@/lib/community-filters";
 import { useI18n } from "@/i18n/i18n-provider";
-import { reportGlobalError } from "@/lib/api/client";
 import { PostCard } from "./post-card";
 import { usePresence } from "@/lib/use-presence";
 
@@ -51,10 +50,6 @@ export function PostList({
   const presence = usePresence(authorIds);
   const trimmedSearch = searchQuery.trim();
   const hasActiveCriteria = activeFilter !== "all" || trimmedSearch.length > 0;
-
-  useEffect(() => {
-    if (error) reportGlobalError(t("community.feed.loadError"));
-  }, [error, t]);
 
   useEffect(() => {
     const node = sentinel.current;

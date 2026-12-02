@@ -1,6 +1,6 @@
 "use client";
 
-import { LogIn, UserPlus } from "lucide-react";
+import { LogIn } from "lucide-react";
 import Link from "next/link";
 import { useI18n } from "@/i18n/i18n-provider";
 
@@ -16,9 +16,6 @@ export function GuestPrompt() {
       <div className="guest-prompt-actions">
         <Link className="ui-button ui-button-primary ui-button-sm" href="/login?next=/community">
           <LogIn size={15} aria-hidden="true" /> {t("community.guest.login")}
-        </Link>
-        <Link className="ui-button ui-button-secondary ui-button-sm" href="/register?next=/community">
-          <UserPlus size={15} aria-hidden="true" /> {t("community.guest.register")}
         </Link>
       </div>
     </div>

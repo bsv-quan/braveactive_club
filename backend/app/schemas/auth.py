@@ -96,3 +96,7 @@ class SessionOut(CamelModel):
 
 class MessageOut(CamelModel):
     message: str
+
+
+class LogoutOut(MessageOut):
+    redirect_url: str | None = None

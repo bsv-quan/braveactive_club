@@ -1,11 +1,13 @@
 """Cryptographic helpers: password hashing, opaque tokens, CSRF tokens."""
 
+import base64
 import hashlib
 import hmac
 import secrets
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from cryptography.fernet import Fernet
 
 from app.core.config import get_settings
 
@@ -38,6 +40,16 @@ def new_token() -> str:
 def hash_token(token: str) -> str:
     """Tokens are stored as SHA-256 digests so a DB leak does not expose live sessions."""
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def encrypt_sso_secret(value: str) -> str:
+    key = hashlib.sha256(f"sso-token:{get_settings().secret_key}".encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key)).encrypt(value.encode()).decode()
+
+
+def decrypt_sso_secret(value: str) -> str:
+    key = hashlib.sha256(f"sso-token:{get_settings().secret_key}".encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key)).decrypt(value.encode()).decode()
 
 
 def csrf_token_for(session_token: str) -> str:
