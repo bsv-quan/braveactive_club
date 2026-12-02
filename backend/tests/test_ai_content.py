@@ -870,6 +870,7 @@ async def test_morning_digest_summarizes_the_ten_newest_unique_rss_articles(monk
     ]
     request = AsyncMock(
         return_value=article_response({
+            "title": "Công nghệ mới, những đổi thay gần hơn ta nghĩ",
             "lead": "Dưới đây là những tin mới nhất trong đêm qua.",
             "items": summaries,
         })
@@ -883,9 +884,13 @@ async def test_morning_digest_summarizes_the_ten_newest_unique_rss_articles(monk
     assert selected[0].title == "Technology story 0"
     assert selected[-1].title == "Technology story 9"
     assert "Technology story 10" not in draft.content
+    assert draft.title == "Điểm tin sáng 01/12/2026: Công nghệ mới, những đổi thay gần hơn ta nghĩ"
+    assert "🌅 ĐIỂM TIN SÁNG · 01/12/2026" in draft.content
     assert all(item.url in draft.content for item in selected)
     ai_content._rss_candidates.assert_awaited_once_with("all", 12, now=now)
     assert request.await_args.kwargs["schema_name"] == "morning_news_digest"
+    assert "clickbait" in request.await_args.args[0]
+    assert request.await_args.kwargs["json_schema"]["required"] == ["title", "lead", "items"]
     assert request.await_args.kwargs["json_schema"]["properties"]["items"]["minItems"] == 10
 
 
