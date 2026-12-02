@@ -1,6 +1,16 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Lock, Mail } from "lucide-react";
+import {
+  Activity,
+  ArrowLeft,
+  ArrowRight,
+  CalendarDays,
+  Gamepad2,
+  KeyRound,
+  Lock,
+  Mail,
+  Newspaper,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +21,6 @@ import { errorMessage } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
 import { useI18n } from "@/i18n/i18n-provider";
 import { useDialog } from "@/components/ui/confirm-dialog";
-import { AuthCard } from "./auth-card";
 
 export function LoginForm({
   nextPath,
@@ -120,70 +129,130 @@ export function LoginForm({
   }
 
   return (
-    <AuthCard
-      title={t("auth.login.title")}
-      subtitle={t("auth.login.subtitle")}
-      footer={t("auth.login.contactAdmin")}
-    >
-      <form className="auth-form" onSubmit={emailChecked ? handleSubmit : checkEmail}>
-        {error ? <Alert tone="error">{error}</Alert> : null}
-        <TextField
-          label={t("auth.login.email")}
-          name="email"
-          type="email"
-          icon={Mail}
-          autoComplete="email"
-          required
-          value={email}
-          readOnly={emailChecked}
-          onChange={(e) => {
-            setEmail(e.target.value);
-            setEmailChecked(false);
-            setPassword("");
-          }}
-        />
-        {emailChecked ? (
-          <>
-            <PasswordField
-              label={t("auth.login.password")}
-              name="password"
-              icon={Lock}
-              autoComplete="current-password"
-              required
-              autoFocus
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <div className="auth-step-actions">
-              <Button variant="ghost" icon={ArrowLeft} onClick={() => setEmailChecked(false)}>
-                {t("common.cancel")}
-              </Button>
-              <Link className="auth-link" href="/forgot-password">
-                {t("auth.login.forgot")}
-              </Link>
-            </div>
-            <Button type="submit" loading={submitting}>
-              {t("auth.login.submit")}
-            </Button>
-          </>
-        ) : (
-          <Button type="submit" icon={ArrowRight} loading={submitting}>
-            {submitting ? t("auth.login.checkingEmail") : t("auth.login.checkEmail")}
-          </Button>
-        )}
-      </form>
-      {ssoEnabled ? (
-        <div className="auth-sso-area">
-          <span>{t("auth.login.or")}</span>
-          <button
-            type="button"
-            className="auth-sso-button"
-            onClick={() => void beginSsoLogin()}
-          >
-            {t("auth.login.sso")}
-          </button>
+    <section className="login-stage" aria-labelledby="login-heading">
+      <div className="login-hero-panel">
+        <div className="login-hero-backdrop" aria-hidden="true" />
+        <div className="login-hero-content">
+          <div className="login-hero-badge">
+            <Activity size={15} strokeWidth={2.25} aria-hidden="true" />
+            <span>{t("auth.login.heroKicker")}</span>
+          </div>
+          <h2 className="login-hero-title">{t("auth.login.heroTitle")}</h2>
+          <p className="login-hero-desc">{t("auth.login.heroDescription")}</p>
+          <ul className="login-hero-features">
+            <li>
+              <span className="login-hero-feature-icon" aria-hidden="true">
+                <Newspaper size={16} strokeWidth={2} />
+              </span>
+              <span>{t("auth.login.featureCommunity")}</span>
+            </li>
+            <li>
+              <span className="login-hero-feature-icon" aria-hidden="true">
+                <CalendarDays size={16} strokeWidth={2} />
+              </span>
+              <span>{t("auth.login.featureActivities")}</span>
+            </li>
+            <li>
+              <span className="login-hero-feature-icon" aria-hidden="true">
+                <Gamepad2 size={16} strokeWidth={2} />
+              </span>
+              <span>{t("auth.login.featureGames")}</span>
+            </li>
+          </ul>
         </div>
-      ) : null}
-    </AuthCard>
+      </div>
+
+      <div className="login-form-panel">
+        <header className="login-form-header">
+          <h1 id="login-heading">{t("auth.login.title")}</h1>
+          <p className="auth-subtitle">{t("auth.login.subtitle")}</p>
+        </header>
+
+        <form className="auth-form" onSubmit={emailChecked ? handleSubmit : checkEmail}>
+          {error ? <Alert tone="error">{error}</Alert> : null}
+
+          {emailChecked ? (
+            <div className="login-email-chip">
+              <div className="login-email-chip-main">
+                <Mail size={15} strokeWidth={2} aria-hidden="true" />
+                <span>{email}</span>
+              </div>
+              <button
+                type="button"
+                className="login-email-change"
+                onClick={() => {
+                  setEmailChecked(false);
+                  setPassword("");
+                  setError("");
+                }}
+              >
+                <ArrowLeft size={13} strokeWidth={2.2} aria-hidden="true" />
+                <span>{t("auth.login.changeEmail")}</span>
+              </button>
+            </div>
+          ) : (
+            <TextField
+              label={t("auth.login.email")}
+              name="email"
+              type="email"
+              icon={Mail}
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setEmailChecked(false);
+                setPassword("");
+              }}
+            />
+          )}
+
+          {emailChecked ? (
+            <>
+              <PasswordField
+                label={t("auth.login.password")}
+                name="password"
+                icon={Lock}
+                autoComplete="current-password"
+                required
+                autoFocus
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <div className="auth-step-actions">
+                <Link className="auth-link" href="/forgot-password">
+                  {t("auth.login.forgot")}
+                </Link>
+              </div>
+              <Button type="submit" loading={submitting}>
+                {t("auth.login.submit")}
+              </Button>
+            </>
+          ) : (
+            <Button type="submit" icon={ArrowRight} loading={submitting}>
+              {submitting ? t("auth.login.checkingEmail") : t("auth.login.checkEmail")}
+            </Button>
+          )}
+        </form>
+
+        {ssoEnabled ? (
+          <div className="auth-sso-area">
+            <div className="auth-sso-divider" role="separator">
+              <span>{t("auth.login.or")}</span>
+            </div>
+            <button
+              type="button"
+              className="auth-sso-button"
+              onClick={() => void beginSsoLogin()}
+            >
+              <KeyRound size={17} strokeWidth={2.2} aria-hidden="true" />
+              <span>{t("auth.login.sso")}</span>
+            </button>
+          </div>
+        ) : null}
+
+        <div className="auth-footer">{t("auth.login.contactAdmin")}</div>
+      </div>
+    </section>
   );
 }
