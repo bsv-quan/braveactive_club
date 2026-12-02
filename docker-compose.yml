@@ -17,6 +17,8 @@ services:
 
   backend:
     build: ./backend
+    env_file:
+      - ./backend/.env
     environment:
       ENVIRONMENT: development
       DATABASE_URL: postgresql+asyncpg://braveactive:local-only-password@db:5432/braveactive

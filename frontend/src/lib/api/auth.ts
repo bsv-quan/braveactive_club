@@ -14,16 +14,20 @@ export type SessionResponse = {
   csrfToken: string | null;
 };
 
+export type LogoutResponse = {
+  message: string;
+  redirectUrl: string | null;
+};
+
 export const authApi = {
   me: () => apiJson<SessionResponse>("/api/auth/me", { cache: "no-store" }),
+  ssoStatus: () => apiJson<{ enabled: boolean }>("/api/auth/sso/status", { cache: "no-store" }),
+  confirmSsoMigration: () => apiJson<SessionResponse>("/api/auth/sso/migration/confirm", { method: "POST" }),
+  cancelSsoMigration: () =>
+    apiJson<{ message: string }>("/api/auth/sso/migration/cancel", { method: "POST" }),
   checkEmail: (email: string) => apiJson<{ allowed: boolean }>("/api/auth/check-email", { method: "POST", json: { email } }),
   login: (email: string, password: string) =>
     apiJson<SessionResponse>("/api/auth/login", { method: "POST", json: { email, password } }),
-  register: (email: string, displayName: string) =>
-    apiJson<{ message: string }>("/api/auth/register", {
-      method: "POST",
-      json: { email, displayName },
-    }),
   changePassword: (password: string) =>
     apiJson<SessionResponse>("/api/auth/change-password", { method: "POST", json: { password } }),
   updateProfile: (displayName: string) =>
@@ -37,7 +41,7 @@ export const authApi = {
     return apiJson<SessionResponse>("/api/auth/avatar", { method: "PUT", body: form });
   },
   removeAvatar: () => apiJson<SessionResponse>("/api/auth/avatar", { method: "DELETE" }),
-  logout: () => apiJson<{ message: string }>("/api/auth/logout", { method: "POST" }),
+  logout: () => apiJson<LogoutResponse>("/api/auth/logout", { method: "POST" }),
   forgotPassword: (email: string) =>
     apiJson<{ message: string }>("/api/auth/forgot-password", { method: "POST", json: { email } }),
 };

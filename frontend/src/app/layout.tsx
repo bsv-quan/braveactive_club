@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { AuthProvider } from "@/components/auth/auth-provider";
-import { GlobalErrorNotice } from "@/components/layout/global-error-notice";
 import { DialogProvider } from "@/components/ui/confirm-dialog";
 import { LOCALE_LABELS } from "@/i18n/config";
 import { I18nProvider } from "@/i18n/i18n-provider";
@@ -27,7 +26,6 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           <I18nProvider initialLocale={locale} initialMessages={messages}>
             <AuthProvider>
               <DialogProvider>
-                <GlobalErrorNotice />
                 {children}
               </DialogProvider>
             </AuthProvider>

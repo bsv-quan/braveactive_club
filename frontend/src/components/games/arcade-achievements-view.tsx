@@ -15,7 +15,6 @@ import {
   Sparkles,
   Swords,
   Trophy,
-  UserPlus,
   Users,
 } from "lucide-react";
 import { GameZoneIllustration } from "@/components/games/illustrations/game-zone-illustration";
@@ -161,9 +160,6 @@ export function ArcadeAchievementsView({
             <div className="arcade-guest-profile-actions">
               <Link className="ui-button ui-button-primary" href="/login">
                 <LogIn size={16} aria-hidden="true" /> {t("auth.login.submit")}
-              </Link>
-              <Link className="ui-button ui-button-secondary" href="/register">
-                <UserPlus size={16} aria-hidden="true" /> {t("auth.register.submit")}
               </Link>
             </div>
           </div>

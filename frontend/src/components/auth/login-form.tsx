@@ -3,24 +3,82 @@
 import { ArrowLeft, ArrowRight, Lock, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Alert, PasswordField, TextField } from "@/components/ui/form-controls";
 import { errorMessage } from "@/lib/api/client";
 import { authApi } from "@/lib/api/auth";
 import { useI18n } from "@/i18n/i18n-provider";
+import { useDialog } from "@/components/ui/confirm-dialog";
 import { AuthCard } from "./auth-card";
 
-export function LoginForm({ nextPath }: { nextPath: string }) {
+export function LoginForm({
+  nextPath,
+  ssoError,
+  ssoMigrationRequired = false,
+}: {
+  nextPath: string;
+  ssoError?: string;
+  ssoMigrationRequired?: boolean;
+}) {
   const { t } = useI18n();
-  const { login } = useAuth();
+  const { confirm } = useDialog();
+  const { login, completeSsoMigration } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [emailChecked, setEmailChecked] = useState(false);
   const [error, setError] = useState("");
+  const [ssoEnabled, setSsoEnabled] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const migrationPromptStarted = useRef(false);
+
+  useEffect(() => {
+    if (ssoError) {
+      let message = t("auth.login.ssoError");
+      if (ssoError === "client_denied") message = t("auth.login.ssoClientDenied");
+      else if (ssoError === "config_missing") message = t("auth.login.ssoConfigMissing");
+      else if (ssoError === "staff_inactive") message = t("auth.login.ssoStaffInactive");
+      else if (ssoError === "account_unavailable") message = t("auth.login.ssoAccountUnavailable");
+      else if (ssoError === "cancelled") message = t("auth.login.ssoCancelled");
+      setError(message);
+    }
+    authApi.ssoStatus().then(({ enabled }) => setSsoEnabled(enabled)).catch(() => setSsoEnabled(false));
+  }, [ssoError, t]);
+
+  useEffect(() => {
+    if (!ssoMigrationRequired || migrationPromptStarted.current) return;
+    migrationPromptStarted.current = true;
+    void (async () => {
+      const accepted = await confirm({
+        title: t("auth.login.ssoMigrationTitle"),
+        message: t("auth.login.ssoMigrationWarning"),
+        confirmLabel: t("auth.login.ssoMigrationConfirm"),
+      });
+      if (!accepted) {
+        try {
+          await authApi.cancelSsoMigration();
+        } catch (err) {
+          setError(errorMessage(err, t("common.genericError")));
+        }
+        router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
+        return;
+      }
+
+      setSubmitting(true);
+      setError("");
+      try {
+        await completeSsoMigration();
+        router.replace(nextPath);
+      } catch (err) {
+        setError(errorMessage(err, t("auth.login.ssoMigrationFailed")));
+        router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
+      } finally {
+        setSubmitting(false);
+      }
+    })();
+  }, [completeSsoMigration, confirm, nextPath, router, ssoMigrationRequired, t]);
 
   async function checkEmail(event: React.FormEvent) {
     event.preventDefault();
@@ -57,17 +115,15 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
     }
   }
 
-  const query = nextPath === "/community" ? "" : `?next=${encodeURIComponent(nextPath)}`;
+  async function beginSsoLogin() {
+    window.location.assign(`/sso/login?next=${encodeURIComponent(nextPath)}`);
+  }
 
   return (
     <AuthCard
       title={t("auth.login.title")}
       subtitle={t("auth.login.subtitle")}
-      footer={
-        <>
-          {t("auth.login.noAccount")} <Link href={`/register${query}`}>{t("auth.login.goRegister")}</Link>
-        </>
-      }
+      footer={t("auth.login.contactAdmin")}
     >
       <form className="auth-form" onSubmit={emailChecked ? handleSubmit : checkEmail}>
         {error ? <Alert tone="error">{error}</Alert> : null}
@@ -116,6 +172,18 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
           </Button>
         )}
       </form>
+      {ssoEnabled ? (
+        <div className="auth-sso-area">
+          <span>{t("auth.login.or")}</span>
+          <button
+            type="button"
+            className="auth-sso-button"
+            onClick={() => void beginSsoLogin()}
+          >
+            {t("auth.login.sso")}
+          </button>
+        </div>
+      ) : null}
     </AuthCard>
   );
 }

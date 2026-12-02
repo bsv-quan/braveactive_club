@@ -8,40 +8,6 @@
 
 let csrfToken: string | null = null;
 
-export type GlobalApiErrorCode =
-  | "network";
-
-export type GlobalErrorDetail =
-  | { type: "api"; code: GlobalApiErrorCode }
-  | { type: "message"; message: string };
-
-type GlobalErrorListener = (detail: GlobalErrorDetail) => void;
-const globalErrorListeners = new Set<GlobalErrorListener>();
-let currentGlobalError: GlobalErrorDetail | null = null;
-
-function emitGlobalError(detail: GlobalErrorDetail) {
-  currentGlobalError = detail;
-  for (const listener of globalErrorListeners) listener(detail);
-}
-
-/** Subscribe to the latest shared error and replay it when the notice mounts. */
-export function subscribeGlobalErrors(listener: GlobalErrorListener) {
-  globalErrorListeners.add(listener);
-  if (currentGlobalError) listener(currentGlobalError);
-  return () => {
-    globalErrorListeners.delete(listener);
-  };
-}
-
-export function dismissGlobalError() {
-  currentGlobalError = null;
-}
-
-/** Publish a localized UI error to the single, root-level notice. */
-export function reportGlobalError(message: string) {
-  emitGlobalError({ type: "message", message });
-}
-
 export function setCsrfToken(token: string | null) {
   csrfToken = token;
 }
@@ -94,12 +60,8 @@ export async function apiJson<T>(
   return data;
 }
 
-/** Return the caller's localized fallback and publish it to the global error notice. */
+/** Return the localized fallback; the calling screen owns error presentation. */
 export function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError && error.status === 0) {
-    emitGlobalError({ type: "api", code: "network" });
-  } else {
-    reportGlobalError(fallback);
-  }
+  void error;
   return fallback;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, CalendarDays, Gamepad2, LogIn, LogOut, UserPlus, UserRoundStar, Users } from "lucide-react";
+import { Activity, CalendarDays, Gamepad2, LogIn, LogOut, UserRoundStar, Users } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -177,9 +177,6 @@ export function ClubHeader({ currentPage }: { currentPage?: NavPage }) {
           <>
             <Link className="ui-button ui-button-ghost ui-button-sm" href="/login">
               <LogIn size={16} aria-hidden /> {t("auth.login.submit")}
-            </Link>
-            <Link className="ui-button ui-button-primary ui-button-sm" href="/register">
-              <UserPlus size={16} aria-hidden /> {t("auth.register.submit")}
             </Link>
           </>
         )}

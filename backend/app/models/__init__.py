@@ -14,4 +14,13 @@ from app.models.slack_schedule import ActivitySlackDelivery, ActivitySlackSchedu
 from app.models.game_score import GameDailyActivity, GameRound  # noqa: F401
 from app.models.community import Feedback, Post, PostComment, PostCommentReaction, PostLike  # noqa: F401
 from app.models.notification import Notification  # noqa: F401
-from app.models.user import AccountRequest, EmailVerification, PasswordResetToken, User, UserSession  # noqa: F401
+from app.models.user import (  # noqa: F401
+    AccountRequest,
+    ErpStaffIdentity,
+    EmailVerification,
+    PendingSsoMigration,
+    PasswordResetToken,
+    SsoAuthorization,
+    User,
+    UserSession,
+)
