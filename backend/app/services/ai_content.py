@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import random
+import re
 import secrets
 import uuid
 import xml.etree.ElementTree as ET
@@ -1071,7 +1072,8 @@ async def generate_news_digest(
     ]
     prompt = (
         "Create an engaging, easy-to-scan Vietnamese morning news digest for a friendly workplace community. "
-        "Return a concise, specific headline (not a generic label, date, or clickbait), then a short opening "
+        "Return a concise, specific headline without a date, day label, or time-of-day prefix (the application "
+        "adds the publication date), and never use clickbait; then write a short opening "
         "that gives readers a real reason to continue and connects the main themes only when the sources support it. "
         "Translate English stories into natural Vietnamese. For each story, write a distinct one- or two-sentence "
         "summary that leads with the most useful or surprising verified detail and explains why it may matter to "
@@ -1131,7 +1133,13 @@ async def generate_news_digest(
                 f"   🔎 Nguồn: {candidate.source_domain} — {candidate.url}",
             )
         )
-    title = f"Điểm tin sáng {date_label}: {digest.title.strip()}"
+    digest_title = re.sub(
+        r"^(?:(?:điểm\s+|bản\s+)?tin\s+sáng)\s+\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\s*[:：|—–-]\s*",
+        "",
+        digest.title.strip(),
+        flags=re.IGNORECASE,
+    )
+    title = f"Điểm tin sáng {date_label}: {digest_title}"
     return NewsDigestPostDraft(title=title, content="\n".join(content_lines)), selected
 
 
