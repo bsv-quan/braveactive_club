@@ -6,7 +6,7 @@ import unicodedata
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -643,3 +643,13 @@ async def delete_activity_comment(
     comment = await get_owned_activity_comment(db, activity_id, comment_id, user)
     await db.delete(comment)
     await db.commit()
+
+
+async def delete_activity_comments(db: AsyncSession, activity_id: uuid.UUID) -> int:
+    if await db.get(Activity, activity_id) is None:
+        raise AppError("Không tìm thấy hoạt động.", 404)
+    result = await db.execute(
+        delete(ActivityComment).where(ActivityComment.activity_id == activity_id)
+    )
+    await db.commit()
+    return result.rowcount or 0

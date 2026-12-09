@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft, CalendarDays, Clock, MapPin, MessageCircle, MoreHorizontal, Pencil, Repeat, Settings, Trash2, User, Users } from "lucide-react";
+import { ArrowLeft, CalendarDays, Clock, MapPin, MessageCircle, Pencil, Repeat, Settings, Trash2, User, Users } from "lucide-react";
 import { upcomingDayOffset, type ActivityComment, type ClubActivity } from "@/lib/activities";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useDialog } from "@/components/ui/confirm-dialog";
@@ -680,7 +680,7 @@ export default function ActivityDetailPage({
                                     aria-label={t("community.comments.moreActions")}
                                     aria-expanded={chatMenuId === comment.id}
                                     onClick={() => setChatMenuId(chatMenuId === comment.id ? null : comment.id)}>
-                                    <MoreHorizontal size={17} aria-hidden="true" />
+                                    <Pencil size={15} aria-hidden="true" />
                                   </button>
                                   {chatMenuId === comment.id ? (
                                     <div className="comment-menu">

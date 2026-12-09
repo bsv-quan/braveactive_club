@@ -160,6 +160,51 @@ async def test_activity_comment_edit_delete_requires_verified_owner(client):
     assert [item["id"] for item in comments] == [str(legacy_id)]
 
 
+async def test_admin_can_delete_all_activity_comments(client):
+    admin_csrf = await login_as_admin(client)
+    created = await client.post("/api/activities", json=ACTIVITY, headers=admin_csrf)
+    activity_id = created.json()["activity"]["id"]
+    admin_session = client.cookies.get("ba_session")
+    approved = await client.post(
+        f"/api/admin/activities/{activity_id}/approve", headers=admin_csrf
+    )
+    assert approved.status_code == 200
+
+    member_csrf = await register(client, name="Member")
+    comment = await client.post(
+        f"/api/activities/{activity_id}/comments",
+        json={"message": "Current comment"},
+        headers=member_csrf,
+    )
+    assert comment.status_code == 201
+    async with SessionFactory() as db:
+        db.add(
+            ActivityComment(
+                activity_id=uuid.UUID(activity_id),
+                author_name="Legacy author",
+                message="Legacy comment",
+            )
+        )
+        await db.commit()
+    comments = (await client.get(f"/api/activities/{activity_id}")).json()["activity"]["comments"]
+    assert any(
+        comment["authorName"] == "Legacy author" and comment["authorId"] is None
+        for comment in comments
+    )
+
+    route = f"/api/admin/activities/{activity_id}/comments"
+    assert (await client.delete(route)).status_code == 403
+    client.cookies.clear()
+    assert (await client.delete(route)).status_code == 401
+    client.cookies.set("ba_session", admin_session)
+    deleted = await client.delete(route, headers=admin_csrf)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": 2}
+    assert (await client.get(f"/api/activities/{activity_id}")).json()["activity"]["comments"] == []
+    assert (await client.delete(route, headers=admin_csrf)).json() == {"deleted": 0}
+    assert (await client.delete(f"/api/admin/activities/{uuid.uuid4()}/comments", headers=admin_csrf)).status_code == 404
+
+
 async def test_edit_activity_requires_owner_and_member_edit_is_reviewed(client, monkeypatch):
     member_csrf = await register(client, name="Organizer")
     created = await client.post(

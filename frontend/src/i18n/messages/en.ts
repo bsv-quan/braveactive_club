@@ -191,6 +191,9 @@ const en: Messages = {
     approveActivity: "Approve activity",
     activitiesEnd: "You have reached the end of the activities list.",
     deleteActivityConfirm: "Delete “{title}”? If it repeats, the entire activity series will be deleted.",
+    deleteActivityComments: "Delete activity comments",
+    deleteActivityCommentsButton: "Delete comments ({count})",
+    deleteActivityCommentsConfirm: "Permanently delete all {count} comments on “{title}”?",
     viewActivity: "View details",
   },
   notifications: {
