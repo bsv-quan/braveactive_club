@@ -21,6 +21,7 @@ logger = logging.getLogger("app.ai_post_scheduler")
 
 VIETNAM_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 FRESHNESS_HOURS = 4
+FALLBACK_FRESHNESS_HOURS = 24
 SLOT_GRACE = timedelta(hours=1)
 RETRY_DELAY = timedelta(minutes=5)
 RUN_LEASE = timedelta(minutes=20)
@@ -186,6 +187,7 @@ async def _post_scheduled_article(
     ).all()
     excluded_source_urls = [url for source_list in consumed_sources for url in (source_list or [])]
     candidate = None
+    source_urls: list[str] = []
     if slot.morning_digest:
         try:
             draft, selected_candidates = await ai_content.generate_news_digest(
@@ -194,26 +196,43 @@ async def _post_scheduled_article(
                 excluded_source_urls,
             )
         except AppError as error:
-            if error.status_code == 404:
-                await _mark_skipped(db, run_id, "No fresh, unused RSS articles in the 20:00–08:00 window.")
-                return
-            raise
-        source_urls = [item.url for item in selected_candidates]
+            if error.status_code != 404:
+                raise
+            logger.info("Morning digest has no unused sources; trying a broader article search.")
+        else:
+            source_urls = [item.url for item in selected_candidates]
     else:
         topic = slot.topics[0] if len(slot.topics) == 1 else "all"
-        candidates = await ai_content._rss_candidates(
-            topic,
-            FRESHNESS_HOURS,
-            now=now,
-            topics=slot.topics,
-            ai_technology_only=slot.ai_technology_only,
-            cybersecurity_only=slot.cybersecurity_only,
-        )
+        try:
+            candidates = await ai_content._rss_candidates(
+                topic,
+                FRESHNESS_HOURS,
+                now=now,
+                topics=slot.topics,
+                ai_technology_only=slot.ai_technology_only,
+                cybersecurity_only=slot.cybersecurity_only,
+            )
+        except AppError as error:
+            if error.status_code != 502:
+                raise
+            logger.warning("Selected RSS feeds unavailable for slot=%s; trying all topics.", slot.key)
+            candidates = []
         candidates = await ai_content._unused_candidates(db, candidates, excluded_source_urls)
-        if not candidates:
-            await _mark_skipped(db, run_id, "No fresh, unused RSS articles in the four-hour window.")
-            return
-        candidate = candidates[0]
+        if candidates:
+            candidate = candidates[0]
+
+    if not slot.morning_digest or not source_urls:
+        if candidate is None:
+            logger.info("Searching all RSS topics from the last 24 hours for slot=%s.", slot.key)
+            candidates = await ai_content._unused_candidates(
+                db,
+                await ai_content._rss_candidates("all", FALLBACK_FRESHNESS_HOURS, now=now),
+                excluded_source_urls,
+            )
+            if not candidates:
+                await _mark_skipped(db, run_id, "No unused RSS articles in the 24-hour fallback window.")
+                return
+            candidate = candidates[0]
         source_urls = [candidate.url]
         draft = await ai_content._generate_article(candidate)
 

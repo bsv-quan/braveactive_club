@@ -13,6 +13,7 @@ from app.schemas.community import PostOut
 
 class ActivityCommentOut(CamelModel):
     id: uuid.UUID
+    author_id: uuid.UUID | None = None
     author_name: str | None = None
     message: str
     created_at: datetime

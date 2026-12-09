@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 
 from app.db.session import SessionFactory
+from app.core.errors import AppError
 from app.models import AIPostScheduleRun, Post, User
 from app.services import ai_content, ai_post_scheduler
 
@@ -193,3 +194,68 @@ async def test_ai_scheduler_publishes_morning_digest_with_all_selected_sources(m
     assert run.source_urls == [source.url]
     assert post.link_url is None
     assert source.url in post.content
+
+
+async def test_ai_scheduler_uses_unused_fallback_when_topic_has_no_articles(monkeypatch):
+    source = technology_candidate()
+    fetch = AsyncMock(side_effect=[[], [source]])
+    generate = AsyncMock(return_value=ai_content.ArticleDraft(
+        title="Nghiên cứu công nghệ mới",
+        content="Một báo cáo mới trình bày nghiên cứu về trí tuệ nhân tạo và các ứng dụng kỹ thuật liên quan. " * 2,
+    ))
+    monkeypatch.setattr(ai_content, "_rss_candidates", fetch)
+    monkeypatch.setattr(ai_content, "_generate_article", generate)
+    monkeypatch.setattr(ai_content, "classify_post_category", AsyncMock(return_value=("technology", None)))
+    now = datetime(2026, 11, 19, 17, 31, tzinfo=VIETNAM_TZ)
+    assert await ai_post_scheduler.run_due_ai_post_slots(now) == 1
+    fetch.assert_any_await("all", 24, now=now)
+    generate.assert_awaited_once_with(source)
+    async with SessionFactory() as db:
+        run = await db.scalar(select(AIPostScheduleRun))
+        post = await db.scalar(select(Post))
+    assert run.status == "posted"
+    assert run.source_urls == [source.url]
+    assert post.link_url == source.url
+
+
+async def test_ai_scheduler_morning_digest_falls_back_to_article(monkeypatch):
+    source = technology_candidate()
+    monkeypatch.setattr(ai_content, "generate_news_digest", AsyncMock(side_effect=AppError("No news", 404)))
+    fetch = AsyncMock(return_value=[source])
+    monkeypatch.setattr(ai_content, "_rss_candidates", fetch)
+    monkeypatch.setattr(ai_content, "_generate_article", AsyncMock(return_value=ai_content.ArticleDraft(
+        title="Nghiên cứu công nghệ mới",
+        content="Một báo cáo mới trình bày nghiên cứu về trí tuệ nhân tạo và các ứng dụng kỹ thuật liên quan. " * 2,
+    )))
+    monkeypatch.setattr(ai_content, "classify_post_category", AsyncMock(return_value=("technology", None)))
+    now = datetime(2026, 11, 19, 8, 1, tzinfo=VIETNAM_TZ)
+    assert await ai_post_scheduler.run_due_ai_post_slots(now) == 1
+    fetch.assert_awaited_once_with("all", 24, now=now)
+    async with SessionFactory() as db:
+        run = await db.scalar(select(AIPostScheduleRun))
+        post = await db.scalar(select(Post))
+    assert run.status == "posted"
+    assert post.link_url == source.url
+    assert run.source_urls == [source.url]
+
+
+async def test_ai_scheduler_fallback_does_not_reuse_source_and_failed_feeds_retry(monkeypatch):
+    source = technology_candidate()
+    monkeypatch.setattr(ai_content, "_rss_candidates", AsyncMock(side_effect=[[], [source]]))
+    now = datetime(2026, 11, 19, 17, 31, tzinfo=VIETNAM_TZ)
+    async with SessionFactory() as db:
+        author = await ai_content._get_ai_user(db)
+        db.add(Post(author_id=author.id, content="Existing", link_url=source.url))
+        await db.commit()
+    assert await ai_post_scheduler.run_due_ai_post_slots(now) == 1
+    async with SessionFactory() as db:
+        run = await db.scalar(select(AIPostScheduleRun))
+    assert run.status == "skipped"
+
+    monkeypatch.setattr(ai_content, "_rss_candidates", AsyncMock(side_effect=AppError("Feeds down", 502)))
+    now = datetime(2026, 11, 19, 18, 31, tzinfo=VIETNAM_TZ)
+    assert await ai_post_scheduler.run_due_ai_post_slots(now) == 0
+    async with SessionFactory() as db:
+        run = await db.scalar(select(AIPostScheduleRun).where(AIPostScheduleRun.slot_key == "weighted-1800"))
+    assert run.status == "failed"
+    assert run.next_attempt_at is not None

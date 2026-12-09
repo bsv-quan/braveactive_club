@@ -591,15 +591,21 @@ async def leave_activity(db: AsyncSession, activity_id: uuid.UUID, user: User) -
     return name
 
 
-async def add_activity_comment(
-    db: AsyncSession, activity_id: uuid.UUID, raw_message: str, user: User
-) -> ActivityCommentOut:
+def validate_comment_message(raw_message: str) -> str:
     message = raw_message.strip()
     if not 1 <= len(message) <= 1000:
         raise AppError("Nội dung bình luận cần từ 1 đến 1000 ký tự.", 400)
+    return message
+
+
+async def add_activity_comment(
+    db: AsyncSession, activity_id: uuid.UUID, raw_message: str, user: User
+) -> ActivityCommentOut:
+    message = validate_comment_message(raw_message)
     await get_activity_or_404(db, activity_id)
     comment = ActivityComment(
         activity_id=activity_id,
+        author_id=user.id,
         author_name=validate_person_name(user.display_name),
         message=message,
     )
@@ -607,3 +613,33 @@ async def add_activity_comment(
     await db.commit()
     await db.refresh(comment)
     return ActivityCommentOut.model_validate(comment)
+
+
+async def get_owned_activity_comment(
+    db: AsyncSession, activity_id: uuid.UUID, comment_id: uuid.UUID, user: User
+) -> ActivityComment:
+    await get_activity_or_404(db, activity_id)
+    comment = await db.get(ActivityComment, comment_id)
+    if not comment or comment.activity_id != activity_id:
+        raise AppError("Không tìm thấy bình luận.", 404)
+    if comment.author_id != user.id:
+        raise AppError("Bạn không có quyền sửa hoặc xóa bình luận này.", 403)
+    return comment
+
+
+async def edit_activity_comment(
+    db: AsyncSession, activity_id: uuid.UUID, comment_id: uuid.UUID, raw_message: str, user: User
+) -> ActivityCommentOut:
+    comment = await get_owned_activity_comment(db, activity_id, comment_id, user)
+    comment.message = validate_comment_message(raw_message)
+    await db.commit()
+    await db.refresh(comment)
+    return ActivityCommentOut.model_validate(comment)
+
+
+async def delete_activity_comment(
+    db: AsyncSession, activity_id: uuid.UUID, comment_id: uuid.UUID, user: User
+) -> None:
+    comment = await get_owned_activity_comment(db, activity_id, comment_id, user)
+    await db.delete(comment)
+    await db.commit()

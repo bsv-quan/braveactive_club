@@ -1223,6 +1223,9 @@ const vi = {
         placeholder: "Viết tin nhắn cho mọi người...",
         sending: "Đang gửi...",
         send: "Gửi",
+        deleteConfirm: "Bạn có chắc muốn xóa tin nhắn này?",
+        updateFailed: "Không thể sửa tin nhắn.",
+        deleteFailed: "Không thể xóa tin nhắn.",
       },
       sidebar: {
         kicker: "CỘNG ĐỒNG",

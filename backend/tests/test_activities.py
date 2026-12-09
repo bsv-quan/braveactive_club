@@ -7,7 +7,7 @@ from sqlalchemy import select
 from tests.conftest import register
 from app.core.security import hash_password
 from app.db.session import SessionFactory
-from app.models import Activity, User
+from app.models import Activity, ActivityComment, User
 from app.services import activities as activities_service
 from app.services import activity_location_migration
 
@@ -118,6 +118,46 @@ async def test_activity_lifecycle_and_duplicate(client):
     left = await client.request("DELETE", f"/api/activities/{activity_id}/join", json={"name": "Bình"}, headers=csrf)
     assert left.status_code == 200 and left.json()["name"] == "Alice"
     assert (await client.delete(f"/api/activities/{activity_id}", headers=csrf)).json()["deletedOccurrences"] == 1
+
+
+async def test_activity_comment_edit_delete_requires_verified_owner(client):
+    admin_csrf = await login_as_admin(client)
+    created = await client.post("/api/activities", json=ACTIVITY, headers=admin_csrf)
+    activity_id = created.json()["activity"]["id"]
+    admin_session = client.cookies.get("ba_session")
+    owner_csrf = await register(client, name="Same Name")
+    owner_session = client.cookies.get("ba_session")
+    created_comment = await client.post(
+        f"/api/activities/{activity_id}/comments", json={"message": "Hello"}, headers=owner_csrf
+    )
+    comment = created_comment.json()["comment"]
+    assert comment["authorId"]
+    comment_url = f"/api/activities/{activity_id}/comments/{comment['id']}"
+    async with SessionFactory() as db:
+        legacy = ActivityComment(activity_id=uuid.UUID(activity_id), author_name="Same Name", message="Old")
+        db.add(legacy)
+        await db.commit()
+        legacy_id = legacy.id
+
+    other_csrf = await register(client, email="other@bravesoft.com.vn", name="Same Name")
+    assert (await client.patch(comment_url, json={"message": "Hijacked"}, headers=other_csrf)).status_code == 403
+    assert (await client.delete(comment_url, headers=other_csrf)).status_code == 403
+    client.cookies.set("ba_session", admin_session)
+    assert (await client.delete(comment_url, headers=admin_csrf)).status_code == 403
+    client.cookies.set("ba_session", owner_session)
+    assert (await client.delete(f"/api/activities/{activity_id}/comments/{legacy_id}", headers=owner_csrf)).status_code == 403
+    assert (await client.patch(comment_url, json={"message": "  "}, headers=owner_csrf)).status_code == 400
+    assert (await client.patch(
+        f"/api/activities/{uuid.uuid4()}/comments/{comment['id']}",
+        json={"message": "Wrong activity"}, headers=owner_csrf,
+    )).status_code == 404
+    edited = await client.patch(comment_url, json={"message": " Updated "}, headers=owner_csrf)
+    assert edited.status_code == 200
+    assert edited.json()["comment"]["message"] == "Updated"
+    assert (await client.delete(comment_url, headers=owner_csrf)).status_code == 200
+    assert (await client.delete(comment_url, headers=owner_csrf)).status_code == 404
+    comments = (await client.get(f"/api/activities/{activity_id}")).json()["activity"]["comments"]
+    assert [item["id"] for item in comments] == [str(legacy_id)]
 
 
 async def test_edit_activity_requires_owner_and_member_edit_is_reviewed(client, monkeypatch):
