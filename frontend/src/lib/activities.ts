@@ -9,6 +9,7 @@ export type ActivityCategory = (typeof activityCategories)[number];
 
 export type ActivityComment = {
   id: string;
+  authorId: string | null;
   authorName: string | null;
   message: string;
   createdAt: string;

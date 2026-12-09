@@ -924,6 +924,10 @@ a.button:is(:hover, :focus, :active) { color: #FFFFFF !important; }
 .activity-chat-message { align-self: flex-start; max-width: min(85%, 620px); padding: 11px 14px 8px; border: 1px solid #e7ece5; border-radius: 4px 14px 14px 14px; background: #f5f8f2; }
 .activity-chat-message.is-own { align-self: flex-end; border-color: color-mix(in srgb, var(--primary-solid) 32%, var(--border-color)); border-radius: 14px 4px 14px 14px; background: color-mix(in srgb, var(--primary-solid) 15%, var(--bg-card)); }
 .activity-chat-message.is-own .activity-chat-author { color: var(--primary-solid); }
+.activity-chat-message { position: relative; }
+.activity-chat-message.is-own { padding-right: 42px; }
+.activity-chat-menu { position: absolute; top: 5px; right: 7px; }
+.activity-chat-edit textarea { width: 100%; min-width: 180px; border: 1px solid var(--border-color); border-radius: 6px; padding: 8px; background: var(--bg-card); color: var(--text-primary); font: inherit; }
 .activity-chat-message.is-own p { color: var(--text-primary); }
 :is(.dark, :root[data-theme="dark"]) .activity-chat-message.is-own { border-color: color-mix(in srgb, var(--primary-solid) 42%, var(--border-color)); background: color-mix(in srgb, var(--primary-solid) 22%, var(--bg-card)); }
 :is(.dark, :root[data-theme="dark"]) .activity-chat-message.is-own p { color: var(--text-primary); }

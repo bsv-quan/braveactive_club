@@ -1219,6 +1219,9 @@ const en: Messages = {
         placeholder: "Write a message to everyone...",
         sending: "Sending...",
         send: "Send",
+        deleteConfirm: "Are you sure you want to delete this message?",
+        updateFailed: "Could not edit the message.",
+        deleteFailed: "Could not delete the message.",
       },
       sidebar: {
         kicker: "COMMUNITY",

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft, CalendarDays, Clock, MapPin, MessageCircle, Repeat, Settings, User, Users } from "lucide-react";
+import { ArrowLeft, CalendarDays, Clock, MapPin, MessageCircle, MoreHorizontal, Pencil, Repeat, Settings, Trash2, User, Users } from "lucide-react";
 import { upcomingDayOffset, type ActivityComment, type ClubActivity } from "@/lib/activities";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useDialog } from "@/components/ui/confirm-dialog";
@@ -80,6 +80,10 @@ export default function ActivityDetailPage({
   const [message, setMessage] = useState("");
   const [chatError, setChatError] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatMenuId, setChatMenuId] = useState<string | null>(null);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editMessage, setEditMessage] = useState("");
+  const [commentLoading, setCommentLoading] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const [canManage, setCanManage] = useState(false);
@@ -88,14 +92,21 @@ export default function ActivityDetailPage({
   const [editLoading, setEditLoading] = useState(false);
   const chatRef = useRef<HTMLDivElement>(null);
   const scrollChatAfterSend = useRef(false);
+  const sendingChat = useRef(false);
+  const chatVersion = useRef(0);
 
   const loadActivity = useCallback(async () => {
+    const version = chatVersion.current;
     const data = await apiJson<ActivityResponse>(`/api/activities/${encodeURIComponent(activityId)}`, {
       cache: "no-store",
     });
     if (!data.activity) throw new Error(tRef.current("club.detail.errors.notFound"));
     setActivities(data.occurrences);
-    setActivity(data.activity);
+    setActivity((current) =>
+      current && version !== chatVersion.current
+        ? { ...data.activity, comments: current.comments }
+        : data.activity,
+    );
     setCanManage(data.canManage);
     if (data.activity.id !== activityId) {
       router.replace(`/activities/${encodeURIComponent(data.activity.id)}`, { scroll: false });
@@ -210,9 +221,10 @@ export default function ActivityDetailPage({
 
   async function sendMessage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activity) return;
+    if (!activity || sendingChat.current) return;
     const content = message.trim();
     if (!content) return;
+    sendingChat.current = true;
     setChatError("");
     setChatLoading(true);
     try {
@@ -222,20 +234,73 @@ export default function ActivityDetailPage({
       );
       const createdComment = data.comment;
       if (!createdComment) throw new Error(t("club.detail.errors.noMessage"));
+      chatVersion.current += 1;
       scrollChatAfterSend.current = true;
       setActivity((current) =>
         current
           ? {
               ...current,
-              comments: [...(current.comments ?? []), createdComment],
+              comments: current.comments?.some((item) => item.id === createdComment.id)
+                ? current.comments
+                : [...(current.comments ?? []), createdComment],
             }
           : current,
       );
-      setMessage("");
+      setMessage((current) => current.trim() === content ? "" : current);
     } catch (error) {
       setChatError(errorMessage(error, t("club.detail.errors.sendFailed")));
     } finally {
+      sendingChat.current = false;
       setChatLoading(false);
+    }
+  }
+
+  async function saveComment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activity || !editingCommentId || !editMessage.trim() || commentLoading) return;
+    setCommentLoading(true);
+    setChatError("");
+    try {
+      const data = await apiJson<{ comment: ActivityComment }>(
+        `/api/activities/${activity.id}/comments/${editingCommentId}`,
+        { method: "PATCH", json: { message: editMessage.trim() } },
+      );
+      chatVersion.current += 1;
+      setActivity((current) => current ? {
+        ...current,
+        comments: current.comments?.map((item) => item.id === data.comment.id ? data.comment : item),
+      } : current);
+      setEditingCommentId(null);
+    } catch (error) {
+      setChatError(errorMessage(error, t("club.detail.chat.updateFailed")));
+    } finally {
+      setCommentLoading(false);
+    }
+  }
+
+  async function deleteComment(comment: ActivityComment) {
+    if (!activity || commentLoading) return;
+    setChatMenuId(null);
+    if (!(await confirm({
+      title: t("common.delete"),
+      message: t("club.detail.chat.deleteConfirm"),
+      confirmLabel: t("common.delete"),
+      tone: "danger",
+    }))) return;
+    setCommentLoading(true);
+    setChatError("");
+    try {
+      await apiJson(`/api/activities/${activity.id}/comments/${comment.id}`, { method: "DELETE" });
+      chatVersion.current += 1;
+      setActivity((current) => current ? {
+        ...current,
+        comments: current.comments?.filter((item) => item.id !== comment.id),
+      } : current);
+      if (editingCommentId === comment.id) setEditingCommentId(null);
+    } catch (error) {
+      setChatError(errorMessage(error, t("club.detail.chat.deleteFailed")));
+    } finally {
+      setCommentLoading(false);
     }
   }
 
@@ -578,8 +643,7 @@ export default function ActivityDetailPage({
                             <article
                               className={`activity-chat-message${
                                 user &&
-                                comment.authorName &&
-                                isOwnParticipant(user.displayName, comment.authorName)
+                                comment.authorId === user.id
                                   ? " is-own"
                                   : ""
                               }`}
@@ -588,7 +652,52 @@ export default function ActivityDetailPage({
                               <strong className="activity-chat-author">
                                 {comment.authorName ?? t("club.detail.chat.unknownAuthor")}
                               </strong>
-                              <p>{comment.message}</p>
+                              {editingCommentId === comment.id ? (
+                                <form className="activity-chat-edit" onSubmit={saveComment}>
+                                  <EmojiTextField
+                                    aria-label={t("club.detail.chat.messageLabel")}
+                                    value={editMessage}
+                                    onChange={setEditMessage}
+                                    maxLength={1000}
+                                    rows={2}
+                                    multiline
+                                    autoFocus
+                                    onKeyDown={submitChatOnEnter}
+                                  />
+                                  <div className="comment-edit-actions">
+                                    <button type="button" disabled={commentLoading} onClick={() => setEditingCommentId(null)}>
+                                      {t("community.comments.cancelEdit")}
+                                    </button>
+                                    <button type="submit" disabled={commentLoading || !editMessage.trim()}>
+                                      {commentLoading ? t("community.comments.saving") : t("community.comments.save")}
+                                    </button>
+                                  </div>
+                                </form>
+                              ) : <p>{comment.message}</p>}
+                              {user && comment.authorId === user.id && editingCommentId !== comment.id ? (
+                                <div className="comment-menu-wrap activity-chat-menu">
+                                  <button type="button" className="comment-menu-trigger"
+                                    aria-label={t("community.comments.moreActions")}
+                                    aria-expanded={chatMenuId === comment.id}
+                                    onClick={() => setChatMenuId(chatMenuId === comment.id ? null : comment.id)}>
+                                    <MoreHorizontal size={17} aria-hidden="true" />
+                                  </button>
+                                  {chatMenuId === comment.id ? (
+                                    <div className="comment-menu">
+                                      <button type="button" onClick={() => {
+                                        setEditMessage(comment.message);
+                                        setEditingCommentId(comment.id);
+                                        setChatMenuId(null);
+                                      }}>
+                                        <Pencil size={14} aria-hidden="true" /> {t("community.comments.edit")}
+                                      </button>
+                                      <button type="button" disabled={commentLoading} onClick={() => void deleteComment(comment)}>
+                                        <Trash2 size={14} aria-hidden="true" /> {t("community.comments.delete")}
+                                      </button>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : null}
                               <time dateTime={comment.createdAt}>
                                 {formatDate(new Date(comment.createdAt), intlLocale, {
                                   day: "numeric",

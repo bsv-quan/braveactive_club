@@ -1217,6 +1217,9 @@ const ja: Messages = {
         placeholder: "みんなへのメッセージを書く...",
         sending: "送信中...",
         send: "送信",
+        deleteConfirm: "このメッセージを削除しますか？",
+        updateFailed: "メッセージを編集できませんでした。",
+        deleteFailed: "メッセージを削除できませんでした。",
       },
       sidebar: {
         kicker: "コミュニティ",

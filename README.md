@@ -26,6 +26,8 @@ The authenticated `PATCH /api/activities/{id}` endpoint currently supports editi
 
 The detail page exposes settings to the creator and administrators, with editing for approved non-repeating scheduled activities and deletion (including whole-series deletion). Editing a repeating activity or a legacy schedule is not supported yet and the settings dialog states this explicitly. The endpoint permits further edits while an edit is awaiting approval but the public detail page is unavailable during moderation. Activities awaiting their initial approval cannot be edited. Migration `0021_activity_edit_pending` adds the persisted moderation marker.
 
+Signed-in members can edit or delete their own activity chat messages. Migration `0032_activity_comment_author_id` records the account ID for new messages; older messages have no verified account ID and remain read-only rather than assigning ownership by display name. Sending is locked while a request is pending.
+
 ## Activity Slack notifications
 
 Creators and administrators can create and cancel multiple Slack notification schedules in activity settings. A schedule uses a start date and time in `Asia/Ho_Chi_Minh` and repeats daily, on a chosen weekday, or on a chosen day of the month. When a month has fewer days, its last day is used. Schedules continue until cancelled or the activity is deleted. Scheduled slots are skipped while the activity is awaiting approval. For a repeating activity, the message shows the next upcoming occurrence when available and links to the series detail.

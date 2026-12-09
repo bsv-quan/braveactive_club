@@ -106,6 +106,7 @@ API: `POST /api/admin/ai-posts/preview`, `POST /api/admin/ai-posts/publish`.
 - Nhãn AI chỉ lấy từ các AI feeds; cybersecurity chỉ lấy từ hai nguồn an ninh mạng. Các chủ đề còn lại dùng feeds theo chủ đề tương ứng.
 - Lựa chọn chủ đề được seed theo ngày và slot để ổn định qua lần chạy lại cùng slot.
 - Slot thường tìm tin trong 4 giờ gần nhất; slot chỉ chạy trong cửa sổ grace một giờ kể từ giờ đặt lịch.
+- Nếu không có tin phù hợp hoặc toàn bộ feed của chủ đề đã chọn không khả dụng, slot thường tìm tin chưa dùng trong mọi chủ đề từ 24 giờ gần nhất. Bản tin sáng không có tin cũng chuyển sang đăng một bài nguồn đơn theo cùng quy tắc dự phòng. Nếu không còn tin phù hợp, slot được ghi `skipped`; nếu toàn bộ feed dự phòng lỗi, slot được ghi `failed` và thử lại. Nội dung vẫn dựa trên RSS và cần OpenAI, không tự bịa tin.
 - Trạng thái slot lưu trong `ai_post_schedule_runs`, khóa duy nhất theo ngày/slot; retry tối đa 3 lần, cách nhau 5 phút; lease chạy 20 phút để phục hồi job treo.
 - Nguồn bài đã đăng gần đây được truyền vào loại trừ để hạn chế đăng trùng giữa các slot.
 
@@ -115,7 +116,7 @@ API: `POST /api/admin/ai-posts/preview`, `POST /api/admin/ai-posts/publish`.
 
 `generate_news_digest()` lấy candidates từ 12 giờ gần nhất và nguồn chưa được sử dụng, sắp xếp theo thời gian publish giảm dần, chọn tối đa 10 item. Do slot ở 08:00 giờ Việt Nam, khoảng thời gian tương ứng dự kiến là 20:00 hôm trước đến 08:00 hôm sau.
 
-Nếu không có item, slot được ghi `skipped`; nếu tạo nội dung thành công, `source_urls` của các bài được ghi vào log schedule. Nội dung hoàn thiện được ráp bằng backend theo cấu trúc:
+Nếu không có item, scheduler thử đăng một bài nguồn đơn theo quy tắc dự phòng 24 giờ ở trên; nếu tạo nội dung thành công, `source_urls` của các bài được ghi vào log schedule. Nội dung digest hoàn thiện được ráp bằng backend theo cấu trúc:
 
 ```text
 Bản tin công nghệ, AI và tin mới

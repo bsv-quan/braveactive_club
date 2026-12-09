@@ -140,3 +140,14 @@ async def leave(activity_id: uuid.UUID, db: DbSession, user: CurrentUser):
 async def comment(activity_id: uuid.UUID, body: MessageBody, db: DbSession, user: CurrentUser):
     """Add a comment attributed to the signed-in account."""
     return {"comment": await service.add_activity_comment(db, activity_id, body.message, user)}
+
+
+@router.patch("/{activity_id}/comments/{comment_id}", dependencies=[activity_write_limit])
+async def edit_comment(activity_id: uuid.UUID, comment_id: uuid.UUID, body: MessageBody, db: DbSession, user: CurrentUser):
+    return {"comment": await service.edit_activity_comment(db, activity_id, comment_id, body.message, user)}
+
+
+@router.delete("/{activity_id}/comments/{comment_id}", dependencies=[activity_write_limit])
+async def delete_comment(activity_id: uuid.UUID, comment_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    await service.delete_activity_comment(db, activity_id, comment_id, user)
+    return {"deleted": True}
