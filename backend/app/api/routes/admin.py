@@ -228,6 +228,12 @@ async def list_pending_activities(
     return {"activities": activities, "hasMore": has_more}
 
 
+@router.delete("/activities/{activity_id}/comments")
+async def delete_activity_comments(activity_id: uuid.UUID, db: DbSession, _: Admin):
+    deleted = await activity_service.delete_activity_comments(db, activity_id)
+    return {"deleted": deleted}
+
+
 @router.post("/activities/{activity_id}/approve", response_model=ActivityCreated)
 async def approve_activity(activity_id: uuid.UUID, db: DbSession, user: Admin):
     activity, recurrence, generated, community_post_id = await activity_service.approve_activity(db, activity_id)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, CalendarDays, Clock, MapPin, MessageCircle, MoreHorizontal, Pencil, Repeat, Settings, Trash2, User, Users } from "lucide-react";
@@ -80,7 +80,7 @@ export default function ActivityDetailPage({
   const [message, setMessage] = useState("");
   const [chatError, setChatError] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
-  const [chatMenuId, setChatMenuId] = useState<string | null>(null);
+  const [chatMenu, setChatMenu] = useState<{ comment: ActivityComment; top: number; left: number; openUp: boolean } | null>(null);
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editMessage, setEditMessage] = useState("");
   const [commentLoading, setCommentLoading] = useState(false);
@@ -278,15 +278,67 @@ export default function ActivityDetailPage({
     }
   }
 
+  useEffect(() => {
+    if (!chatMenu) return;
+    const close = () => setChatMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".activity-chat-floating-menu") || target?.closest(".activity-chat-menu-trigger")) return;
+      close();
+    };
+    const chatEl = chatRef.current;
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", close, true);
+    chatEl?.addEventListener("scroll", close);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", close, true);
+      chatEl?.removeEventListener("scroll", close);
+    };
+  }, [chatMenu]);
+
+  function openChatMenu(comment: ActivityComment, button: HTMLButtonElement) {
+    if (chatMenu?.comment.id === comment.id) {
+      setChatMenu(null);
+      return;
+    }
+    const rect = button.getBoundingClientRect();
+    const menuWidth = 148;
+    const menuHeight = 84;
+    const openUp = rect.bottom + menuHeight + 12 > window.innerHeight;
+    const left = Math.max(12, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12));
+    const top = openUp ? Math.max(12, rect.top - 6) : rect.bottom + 6;
+    setChatMenu({ comment, top, left, openUp });
+  }
+
+  function formatChatDayLabel(date: Date, now: Date) {
+    const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diffDays = Math.round((startOfTarget.getTime() - startOfToday.getTime()) / 86_400_000);
+    if (diffDays === 0 || diffDays === -1) {
+      try {
+        const label = new Intl.RelativeTimeFormat(intlLocale, { numeric: "auto" }).format(diffDays, "day");
+        return label.charAt(0).toUpperCase() + label.slice(1);
+      } catch {
+        // fallback below
+      }
+    }
+    return formatDate(date, intlLocale, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+    });
+  }
+
   async function deleteComment(comment: ActivityComment) {
     if (!activity || commentLoading) return;
-    setChatMenuId(null);
-    if (!(await confirm({
-      title: t("common.delete"),
-      message: t("club.detail.chat.deleteConfirm"),
-      confirmLabel: t("common.delete"),
-      tone: "danger",
-    }))) return;
+    setChatMenu(null);
     setCommentLoading(true);
     setChatError("");
     try {
@@ -636,82 +688,118 @@ export default function ActivityDetailPage({
                       <span className="activity-chat-live"><i /> {t("club.detail.chat.live")}</span>
                     </div>
                     <div className="activity-chat-messages" aria-live="polite" ref={chatRef}>
-                      {activity.comments?.length ? (
-                        [...activity.comments]
-                          .sort((first, second) => first.createdAt.localeCompare(second.createdAt))
-                          .map((comment) => (
-                            <article
-                              className={`activity-chat-message${
-                                user &&
-                                comment.authorId === user.id
-                                  ? " is-own"
-                                  : ""
-                              }`}
-                              key={comment.id}
-                            >
-                              <strong className="activity-chat-author">
-                                {comment.authorName ?? t("club.detail.chat.unknownAuthor")}
-                              </strong>
-                              {editingCommentId === comment.id ? (
-                                <form className="activity-chat-edit" onSubmit={saveComment}>
-                                  <EmojiTextField
-                                    aria-label={t("club.detail.chat.messageLabel")}
-                                    value={editMessage}
-                                    onChange={setEditMessage}
-                                    maxLength={1000}
-                                    rows={2}
-                                    multiline
-                                    autoFocus
-                                    onKeyDown={submitChatOnEnter}
-                                  />
-                                  <div className="comment-edit-actions">
-                                    <button type="button" disabled={commentLoading} onClick={() => setEditingCommentId(null)}>
-                                      {t("community.comments.cancelEdit")}
-                                    </button>
-                                    <button type="submit" disabled={commentLoading || !editMessage.trim()}>
-                                      {commentLoading ? t("community.comments.saving") : t("community.comments.save")}
-                                    </button>
-                                  </div>
-                                </form>
-                              ) : <p>{comment.message}</p>}
-                              {user && comment.authorId === user.id && editingCommentId !== comment.id ? (
-                                <div className="comment-menu-wrap activity-chat-menu">
-                                  <button type="button" className="comment-menu-trigger"
-                                    aria-label={t("community.comments.moreActions")}
-                                    aria-expanded={chatMenuId === comment.id}
-                                    onClick={() => setChatMenuId(chatMenuId === comment.id ? null : comment.id)}>
-                                    <MoreHorizontal size={17} aria-hidden="true" />
-                                  </button>
-                                  {chatMenuId === comment.id ? (
-                                    <div className="comment-menu">
-                                      <button type="button" onClick={() => {
-                                        setEditMessage(comment.message);
-                                        setEditingCommentId(comment.id);
-                                        setChatMenuId(null);
-                                      }}>
-                                        <Pencil size={14} aria-hidden="true" /> {t("community.comments.edit")}
-                                      </button>
-                                      <button type="button" disabled={commentLoading} onClick={() => void deleteComment(comment)}>
-                                        <Trash2 size={14} aria-hidden="true" /> {t("community.comments.delete")}
-                                      </button>
-                                    </div>
-                                  ) : null}
+                      {activity.comments?.length ? (() => {
+                        const now = new Date();
+                        const sortedComments = [...activity.comments].sort((first, second) =>
+                          first.createdAt.localeCompare(second.createdAt),
+                        );
+                        return sortedComments.map((comment, index) => {
+                          const createdDate = new Date(comment.createdAt);
+                          const currentDayKey = dateKey(createdDate);
+                          const prevComment = index > 0 ? sortedComments[index - 1] : null;
+                          const prevDayKey = prevComment ? dateKey(new Date(prevComment.createdAt)) : null;
+                          const showDateDivider = currentDayKey !== prevDayKey;
+                          const isOwn = Boolean(user && comment.authorId === user.id);
+                          const sameAuthorAsPrev = Boolean(
+                            !showDateDivider && prevComment && prevComment.authorId === comment.authorId,
+                          );
+
+                          return (
+                            <Fragment key={comment.id}>
+                              {showDateDivider ? (
+                                <div className="activity-chat-date-divider" role="separator">
+                                  <span>{formatChatDayLabel(createdDate, now)}</span>
                                 </div>
                               ) : null}
-                              <time dateTime={comment.createdAt}>
-                                {formatDate(new Date(comment.createdAt), intlLocale, {
-                                  day: "numeric",
-                                  month: "short",
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })}
-                              </time>
-                            </article>
-                          ))
-                      ) : (
+                              <div
+                                className={`activity-chat-row${isOwn ? " is-own" : ""}${sameAuthorAsPrev ? " is-grouped" : ""}`}
+                              >
+                                {isOwn && editingCommentId !== comment.id ? (
+                                  <button
+                                    type="button"
+                                    className={`activity-chat-menu-trigger${chatMenu?.comment.id === comment.id ? " is-open" : ""}`}
+                                    aria-label={t("community.comments.moreActions")}
+                                    aria-expanded={chatMenu?.comment.id === comment.id}
+                                    onClick={(event) => openChatMenu(comment, event.currentTarget)}
+                                  >
+                                    <MoreHorizontal size={15} aria-hidden="true" />
+                                  </button>
+                                ) : null}
+                                <article
+                                  className={`activity-chat-message${isOwn ? " is-own" : ""}`}
+                                >
+                                  {!sameAuthorAsPrev ? (
+                                    <strong className="activity-chat-author">
+                                      {comment.authorName ?? t("club.detail.chat.unknownAuthor")}
+                                    </strong>
+                                  ) : null}
+                                  {editingCommentId === comment.id ? (
+                                    <form className="activity-chat-edit" onSubmit={saveComment}>
+                                      <EmojiTextField
+                                        aria-label={t("club.detail.chat.messageLabel")}
+                                        value={editMessage}
+                                        onChange={setEditMessage}
+                                        maxLength={1000}
+                                        rows={2}
+                                        multiline
+                                        autoFocus
+                                        onKeyDown={submitChatOnEnter}
+                                      />
+                                      <div className="comment-edit-actions">
+                                        <button type="button" disabled={commentLoading} onClick={() => setEditingCommentId(null)}>
+                                          {t("community.comments.cancelEdit")}
+                                        </button>
+                                        <button type="submit" disabled={commentLoading || !editMessage.trim()}>
+                                          {commentLoading ? t("community.comments.saving") : t("community.comments.save")}
+                                        </button>
+                                      </div>
+                                    </form>
+                                  ) : (
+                                    <p>{comment.message}</p>
+                                  )}
+                                  <time dateTime={comment.createdAt}>
+                                    {formatDate(createdDate, intlLocale, {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </time>
+                                </article>
+                              </div>
+                            </Fragment>
+                          );
+                        });
+                      })() : (
                         <p className="activity-chat-empty">{t("club.detail.chat.empty")}</p>
                       )}
                     </div>
+                    {chatMenu ? (
+                      <div
+                        className={`comment-menu activity-chat-floating-menu${chatMenu.openUp ? " is-up" : ""}`}
+                        style={{ top: chatMenu.top, left: chatMenu.left }}
+                        role="menu"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setEditMessage(chatMenu.comment.message);
+                            setEditingCommentId(chatMenu.comment.id);
+                            setChatMenu(null);
+                          }}
+                        >
+                          <Pencil size={14} aria-hidden="true" /> {t("community.comments.edit")}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="is-danger"
+                          disabled={commentLoading}
+                          onClick={() => void deleteComment(chatMenu.comment)}
+                        >
+                          <Trash2 size={14} aria-hidden="true" /> {t("community.comments.delete")}
+                        </button>
+                      </div>
+                    ) : null}
                     {user ? (
                       <>
                         {chatError && <p className="modal-error" role="alert">{chatError}</p>}

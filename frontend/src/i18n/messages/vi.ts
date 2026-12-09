@@ -194,6 +194,9 @@ const vi = {
     approveActivity: "Duyệt hoạt động",
     activitiesEnd: "Đã hiển thị tất cả hoạt động.",
     deleteActivityConfirm: "Xóa “{title}”? Nếu hoạt động lặp lại, toàn bộ chuỗi hoạt động sẽ bị xóa.",
+    deleteActivityComments: "Xóa bình luận hoạt động",
+    deleteActivityCommentsButton: "Xóa bình luận ({count})",
+    deleteActivityCommentsConfirm: "Xóa vĩnh viễn toàn bộ {count} bình luận của hoạt động “{title}”?",
     viewActivity: "Xem chi tiết",
   },
   notifications: {
