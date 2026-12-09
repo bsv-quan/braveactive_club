@@ -1,0 +1,275 @@
+"""Database-serialized multiplayer rooms with renewable presence leases."""
+
+import asyncio
+import uuid
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.core.security import hash_password, verify_password
+from app.models import BoardRoom, User
+from app.services import board_games
+
+PRESENCE_TTL = timedelta(seconds=120)
+VOTE_TTL = timedelta(seconds=60)
+MAX_MEMBERS = 30
+SIDES = {
+    "chess": ("white", "black"),
+    "xiangqi": ("red", "black"),
+    "go": ("black", "white"),
+    "caro": ("x", "o"),
+}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _finish_for_departure(data: dict, game_type: str, user_id: str) -> None:
+    if data["state"] and not data["state"]["terminal"] and user_id in data["seats"]:
+        side = SIDES[game_type][data["seats"].index(user_id)]
+        data["state"] = board_games.forfeit_room_game(game_type, data["state"], side)
+        data["seats"] = [None, None]
+    else:
+        data["seats"] = [None if seat == user_id else seat for seat in data["seats"]]
+
+
+def _remove_member(data: dict, game_type: str, user_id: str) -> None:
+    _finish_for_departure(data, game_type, user_id)
+    data["members"] = [member for member in data["members"] if member["id"] != user_id]
+    if data["hostId"] == user_id and data["members"]:
+        data["hostId"] = data["members"][0]["id"]
+    if data["vote"] and (data["vote"]["targetId"] == user_id or data["vote"]["creatorId"] == user_id):
+        data["vote"] = None
+
+
+def _prune(data: dict, game_type: str, now: datetime) -> None:
+    expired = [
+        member["id"] for member in data["members"]
+        if datetime.fromisoformat(member["seenAt"]) <= now - PRESENCE_TTL
+    ]
+    for user_id in expired:
+        _remove_member(data, game_type, user_id)
+    vote = data["vote"]
+    if vote and datetime.fromisoformat(vote["expiresAt"]) <= now:
+        data["vote"] = None
+
+
+def _public(room: BoardRoom, data: dict) -> dict:
+    return {
+        "id": str(room.id),
+        "name": room.name,
+        "gameType": room.game_type,
+        "hostId": data["hostId"],
+        "members": [{"id": member["id"], "name": member["name"]} for member in data["members"]],
+        "seats": data["seats"],
+        "state": data["state"],
+        "initialState": board_games.create_game(room.game_type),
+        "players": data["players"],
+        "messages": data["messages"],
+        "vote": data["vote"],
+        "revision": data["revision"],
+    }
+
+
+async def _locked(db: AsyncSession, room_id: uuid.UUID) -> BoardRoom:
+    room = await db.scalar(select(BoardRoom).where(BoardRoom.id == room_id).with_for_update())
+    if room is None:
+        raise AppError("Không tìm thấy phòng chơi.", 404)
+    return room
+
+
+async def _save(db: AsyncSession, room: BoardRoom, data: dict, now: datetime) -> dict:
+    data["revision"] += 1
+    room.data = data
+    room.updated_at = now
+    await db.commit()
+    return _public(room, data)
+
+
+async def list_rooms(db: AsyncSession, game_type: str) -> list[dict]:
+    if game_type not in SIDES:
+        raise AppError("Trò chơi không hợp lệ.", 400)
+    rooms = (await db.scalars(
+        select(BoardRoom).where(BoardRoom.game_type == game_type).order_by(BoardRoom.updated_at.desc()).limit(100)
+    )).all()
+    cutoff = _now() - PRESENCE_TTL
+    return [
+        {"id": str(room.id), "name": room.name, "memberCount": sum(
+            datetime.fromisoformat(member["seenAt"]) > cutoff for member in room.data["members"]
+        )}
+        for room in rooms if room.updated_at > cutoff
+    ]
+
+
+async def create_room(db: AsyncSession, game_type: str, name: str, password: str, user: User) -> dict:
+    if game_type not in SIDES:
+        raise AppError("Trò chơi không hợp lệ.", 400)
+    name = name.strip()
+    if not 1 <= len(name) <= 80 or not 4 <= len(password) <= 128:
+        raise AppError("Tên phòng hoặc mật khẩu không hợp lệ.", 400)
+    now = _now()
+    user_id = str(user.id)
+    data = {
+        "hostId": user_id,
+        "members": [{"id": user_id, "name": user.display_name, "seenAt": now.isoformat()}],
+        "seats": [None, None],
+        "state": None,
+        "players": [],
+        "messages": [],
+        "vote": None,
+        "banned": [],
+        "revision": 0,
+    }
+    password_hash = await asyncio.to_thread(hash_password, password)
+    room = BoardRoom(game_type=game_type, name=name, password_hash=password_hash, data=data, updated_at=now)
+    db.add(room)
+    await db.commit()
+    return _public(room, data)
+
+
+async def join_room(db: AsyncSession, room_id: uuid.UUID, password: str, user: User) -> dict:
+    room = await _locked(db, room_id)
+    now = _now()
+    data = deepcopy(room.data)
+    _prune(data, room.game_type, now)
+    if not data["members"]:
+        await db.delete(room)
+        await db.commit()
+        raise AppError("Phòng đã đóng.", 404)
+    user_id = str(user.id)
+    if user_id in data["banned"]:
+        raise AppError("Bạn đã bị loại khỏi phòng.", 403)
+    if not await asyncio.to_thread(verify_password, password, room.password_hash):
+        raise AppError("Mật khẩu phòng không đúng.", 403)
+    member = next((item for item in data["members"] if item["id"] == user_id), None)
+    if member is None:
+        if len(data["members"]) >= MAX_MEMBERS:
+            raise AppError("Phòng đã đầy.", 409)
+        data["members"].append({"id": user_id, "name": user.display_name, "seenAt": now.isoformat()})
+    else:
+        member.update(name=user.display_name, seenAt=now.isoformat())
+    return await _save(db, room, data, now)
+
+
+async def room_action(db: AsyncSession, room_id: uuid.UUID, user: User, action: str, payload: dict) -> dict:
+    room = await _locked(db, room_id)
+    now = _now()
+    data = deepcopy(room.data)
+    _prune(data, room.game_type, now)
+    if not data["members"]:
+        await db.delete(room)
+        await db.commit()
+        raise AppError("Phòng đã đóng.", 404)
+    user_id = str(user.id)
+    member = next((item for item in data["members"] if item["id"] == user_id), None)
+    if member is None:
+        raise AppError("Bạn không còn trong phòng.", 403)
+    member.update(name=user.display_name, seenAt=now.isoformat())
+    state = data["state"]
+    active = state is not None and not state["terminal"]
+    if action == "heartbeat":
+        pass
+    elif action == "close":
+        if data["hostId"] != user_id:
+            raise AppError("Chỉ chủ phòng có thể đóng phòng.", 403)
+        await db.delete(room)
+        await db.commit()
+        return {"closed": True}
+    elif action == "leave":
+        if active and user_id in data["seats"]:
+            raise AppError("Hãy đầu hàng trước khi rời phòng.", 409)
+        _remove_member(data, room.game_type, user_id)
+        if not data["members"]:
+            await db.delete(room)
+            await db.commit()
+        else:
+            await _save(db, room, data, now)
+        return {"left": True}
+    elif action == "seat":
+        seat = payload.get("seat")
+        if type(seat) is not int or seat not in (0, 1) or active:
+            raise AppError("Không thể đổi ghế lúc này.", 409)
+        if data["seats"][seat] not in (None, user_id):
+            raise AppError("Ghế đã có người.", 409)
+        if user_id in data["seats"] and data["seats"][seat] != user_id:
+            raise AppError("Hãy rời ghế hiện tại trước.", 409)
+        data["seats"][seat] = None if data["seats"][seat] == user_id else user_id
+    elif action == "start":
+        if active or None in data["seats"] or user_id not in data["seats"]:
+            raise AppError("Cần hai người chơi để bắt đầu.", 409)
+        data["state"] = board_games.create_game(room.game_type)
+        data["players"] = [
+            {"id": seat, "name": next(item["name"] for item in data["members"] if item["id"] == seat)}
+            for seat in data["seats"]
+        ]
+    elif action == "move":
+        if not active or user_id not in data["seats"]:
+            raise AppError("Bạn không đang chơi.", 403)
+        if state["turn"] != SIDES[room.game_type][data["seats"].index(user_id)]:
+            raise AppError("Chưa đến lượt của bạn.", 409)
+        try:
+            data["state"] = board_games.apply_room_move(room.game_type, state, payload.get("move"))
+        except (ValueError, TypeError, IndexError, KeyError) as error:
+            raise AppError("Nước đi không hợp lệ.", 400) from error
+        if data["state"]["terminal"]:
+            data["seats"] = [None, None]
+    elif action == "surrender":
+        if not active or user_id not in data["seats"]:
+            raise AppError("Bạn không đang chơi.", 403)
+        side = SIDES[room.game_type][data["seats"].index(user_id)]
+        data["state"] = board_games.forfeit_room_game(room.game_type, state, side)
+        data["seats"] = [None, None]
+    elif action == "chat":
+        text = payload.get("message")
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1000:
+            raise AppError("Tin nhắn không hợp lệ.", 400)
+        data["messages"] = (data["messages"] + [{
+            "id": str(uuid.uuid4()), "authorId": user_id, "authorName": user.display_name,
+            "message": text.strip(), "createdAt": now.isoformat(),
+        }])[-100:]
+    elif action == "start_vote":
+        target = payload.get("targetId")
+        if data["hostId"] != user_id or data["vote"] or target == user_id:
+            raise AppError("Không thể tạo bình chọn.", 403)
+        if not any(item["id"] == target for item in data["members"]):
+            raise AppError("Không tìm thấy thành viên.", 404)
+        data["vote"] = {
+            "creatorId": user_id, "targetId": target, "votes": {},
+            "expiresAt": (now + VOTE_TTL).isoformat(),
+        }
+    elif action == "vote":
+        vote = data["vote"]
+        choice = payload.get("approve")
+        if not vote or user_id == vote["targetId"] or type(choice) is not bool:
+            raise AppError("Không thể bình chọn.", 403)
+        if user_id in vote["votes"]:
+            raise AppError("Bạn đã bình chọn.", 409)
+        vote["votes"][user_id] = choice
+        eligible = {item["id"] for item in data["members"] if item["id"] != vote["targetId"]}
+        yes = sum(vote["votes"].get(item) is True for item in eligible)
+        no = sum(vote["votes"].get(item) is False for item in eligible)
+        needed = len(eligible) // 2 + 1
+        if yes >= needed:
+            target = vote["targetId"]
+            data["banned"].append(target)
+            _remove_member(data, room.game_type, target)
+            data["vote"] = None
+        elif no > len(eligible) - needed:
+            data["vote"] = None
+    else:
+        raise AppError("Thao tác không hợp lệ.", 400)
+    return await _save(db, room, data, now)
+
+
+async def cleanup_rooms(db: AsyncSession) -> None:
+    now = _now()
+    rooms = (await db.scalars(
+        select(BoardRoom).where(BoardRoom.updated_at <= now - PRESENCE_TTL).with_for_update(skip_locked=True).limit(100)
+    )).all()
+    for room in rooms:
+        await db.delete(room)
+    await db.commit()

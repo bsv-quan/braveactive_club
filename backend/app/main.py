@@ -10,7 +10,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app.api.routes import activities, admin, auth, badminton, community, content, cron
+from app.api.routes import activities, admin, auth, badminton, board_rooms, community, content, cron
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging_config import configure_logging
@@ -21,6 +21,7 @@ from app.services.ai_post_scheduler import run_due_ai_post_slots
 from app.services.ai_content import run_due_ai_comment_replies
 from app.services.post_category_migration import backfill_post_categories
 from app.services.slack_notifications import run_due_slack_notifications
+from app.services.board_rooms import cleanup_rooms
 
 logger = logging.getLogger("app")
 RECURRENCE_INTERVAL_SECONDS = 6 * 3600
@@ -79,6 +80,18 @@ async def _ai_comment_reply_loop() -> None:
         await asyncio.sleep(AI_COMMENT_REPLY_INTERVAL_SECONDS)
 
 
+async def _board_room_cleanup_loop() -> None:
+    while True:
+        try:
+            async with SessionFactory() as db:
+                await cleanup_rooms(db)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("Board room cleanup failed")
+        await asyncio.sleep(30)
+
+
 async def _post_category_backfill_once() -> None:
     """Scan uncategorized or unchecked posts on startup using AI (with safe fallback)."""
     try:
@@ -102,6 +115,7 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(_ai_post_schedule_loop()),
         asyncio.create_task(_slack_schedule_loop()),
         asyncio.create_task(_ai_comment_reply_loop()),
+        asyncio.create_task(_board_room_cleanup_loop()),
     ]
     if "PYTEST_CURRENT_TEST" not in os.environ:
         tasks.append(asyncio.create_task(_post_category_backfill_once()))
@@ -143,7 +157,7 @@ def create_app() -> FastAPI:
     )
 
     api = APIRouter(prefix="/api")
-    for module in (auth, admin, activities, content, badminton, community, cron):
+    for module in (auth, admin, activities, content, badminton, board_rooms, community, cron):
         api.include_router(module.router)
     app.include_router(api)
     app.include_router(community.media_router)

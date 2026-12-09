@@ -29,6 +29,7 @@ import {
   XiangqiPiece,
 } from "./board-pieces";
 import { DifficultyDisplay, DifficultyPicker, isGameDifficulty } from "./difficulty-controls";
+import { BoardRoomsPanel } from "./board-rooms-panel";
 
 type BoardGameArenaProps = {
   gameType: BoardGameApiType;
@@ -76,6 +77,7 @@ export function BoardGameArena({
   const [botTurnError, setBotTurnError] = useState(false);
   const [showBoardResultAnimation, setShowBoardResultAnimation] = useState(false);
   const [showCheckBanner, setShowCheckBanner] = useState(false);
+  const [playMode, setPlayMode] = useState<"bot" | "online">("bot");
   const onCompletedRef = useRef(onCompleted);
   onCompletedRef.current = onCompleted;
 
@@ -87,6 +89,7 @@ export function BoardGameArena({
     setBotThinking(false);
     setBotTurnError(false);
     setError("");
+    setPlayMode("bot");
     onScoreChange(0);
   }, [gameType, onScoreChange]);
 
@@ -393,13 +396,13 @@ export function BoardGameArena({
           <h2>{t(`community.games.${titleKey}.playTitle`)}</h2>
           <p>{t(`community.games.${titleKey}.playDescription`)}</p>
         </div>
-        {game && !finished ? (
+        {playMode === "bot" && game && !finished ? (
           <DifficultyDisplay
             value={isGameDifficulty(game.state.difficulty) ? game.state.difficulty : difficulty}
             game={titleKey}
             showReward={false}
           />
-        ) : (
+        ) : playMode === "bot" ? (
           <DifficultyPicker
             value={difficulty}
             onChange={onDifficultyChange}
@@ -407,9 +410,42 @@ export function BoardGameArena({
             disabled={isLoading}
             showReward={false}
           />
-        )}
+        ) : null}
       </div>
 
+      {isMember ? (
+        <div className="board-play-mode-tabs" role="tablist" aria-label={t("community.games.rooms.title")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={playMode === "bot"}
+            className={playMode === "bot" ? "active" : ""}
+            onClick={() => setPlayMode("bot")}
+          >
+            {t("community.games.rooms.botMode")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={playMode === "online"}
+            className={playMode === "online" ? "active" : ""}
+            onClick={() => {
+              if (game && !finished) {
+                setError(t("community.games.rooms.gameActive"));
+                return;
+              }
+              setPlayMode("online");
+            }}
+          >
+            {t("community.games.rooms.onlineMode")}
+          </button>
+        </div>
+      ) : null}
+
+      {playMode === "online" ? (
+        <BoardRoomsPanel gameType={gameType} onActiveChange={onActiveChange} />
+      ) : (
+        <>
       <div className="board-game-points">
         <div className="board-game-stat">
           <span>{t("community.games.score.points", { score: isMember ? score : guestScore })}</span>
@@ -703,6 +739,8 @@ export function BoardGameArena({
               {t("community.games.go.pass")}
             </button>
           ) : null}
+        </>
+      )}
         </>
       )}
     </div>
