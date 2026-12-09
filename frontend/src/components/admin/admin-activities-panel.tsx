@@ -29,6 +29,7 @@ export function AdminActivitiesPanel({
   const [pendingLoading, setPendingLoading] = useState(false);
   const [approving, setApproving] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [clearingComments, setClearingComments] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const loadPage = useCallback(
@@ -131,6 +132,39 @@ export function AdminActivitiesPanel({
       setError(errorMessage(reason, t("admin.error")));
     } finally {
       setDeleting(null);
+    }
+  }
+
+  async function deleteActivityComments(activity: ClubActivity) {
+    const count = activity.comments?.length ?? 0;
+    if (
+      !(await confirm({
+        title: t("admin.deleteActivityComments"),
+        message: t("admin.deleteActivityCommentsConfirm", {
+          title: activity.title,
+          count,
+        }),
+        confirmLabel: t("common.delete"),
+        tone: "danger",
+      }))
+    ) {
+      return;
+    }
+    setClearingComments(activity.id);
+    setError("");
+    try {
+      await apiJson(`/api/admin/activities/${encodeURIComponent(activity.id)}/comments`, {
+        method: "DELETE",
+      });
+      setActivities((current) =>
+        current.map((item) =>
+          item.id === activity.id ? { ...item, comments: [] } : item,
+        ),
+      );
+    } catch (reason) {
+      setError(errorMessage(reason, t("admin.error")));
+    } finally {
+      setClearingComments(null);
     }
   }
 
@@ -272,6 +306,22 @@ export function AdminActivitiesPanel({
                   >
                     <ExternalLink size={13} aria-hidden="true" /> {t("admin.viewActivity")}
                   </Link>
+                  {(activity.comments?.length ?? 0) > 0 ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={Trash2}
+                      className="admin-row-action is-danger-hover"
+                      disabled={clearingComments !== null || deleting !== null}
+                      loading={clearingComments === activity.id}
+                      onClick={() => void deleteActivityComments(activity)}
+                    >
+                      {t("admin.deleteActivityCommentsButton", {
+                        count: activity.comments?.length ?? 0,
+                      })}
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="secondary"

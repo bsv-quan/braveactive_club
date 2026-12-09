@@ -191,6 +191,9 @@ const ja: Messages = {
     approveActivity: "アクティビティを承認",
     activitiesEnd: "すべてのアクティビティを表示しました。",
     deleteActivityConfirm: "「{title}」を削除しますか？繰り返しの場合、シリーズ全体が削除されます。",
+    deleteActivityComments: "コメントを削除",
+    deleteActivityCommentsButton: "コメントを削除（{count}件）",
+    deleteActivityCommentsConfirm: "「{title}」のコメント{count}件をすべて完全に削除しますか？",
     viewActivity: "詳細を見る",
   },
   notifications: {
