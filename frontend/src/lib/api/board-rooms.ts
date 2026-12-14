@@ -9,6 +9,7 @@ export type BoardRoom = {
   hostId: string;
   members: RoomMember[];
   seats: [string | null, string | null];
+  ready: string[];
   state: BoardGameState | null;
   initialState: BoardGameState;
   players: RoomMember[];

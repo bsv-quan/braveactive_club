@@ -70,6 +70,8 @@ async def test_disconnected_player_forfeits_and_host_transfers(room_setup):
     now, users, room, db = room_setup
     host, player, viewer, other = users
     room.data["seats"] = [str(host.id), str(player.id)]
+    room.data["players"] = [{"id": str(user.id), "name": user.display_name} for user in (host, player)]
+    db.get.return_value = None
     room.data["state"] = board_games.create_game("chess")
     room.data["members"][0]["seenAt"] = (now - timedelta(seconds=121)).isoformat()
     result = await board_rooms.room_action(db, room.id, viewer, "heartbeat", {})

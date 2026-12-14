@@ -78,6 +78,7 @@ export function BoardGameArena({
   const [showBoardResultAnimation, setShowBoardResultAnimation] = useState(false);
   const [showCheckBanner, setShowCheckBanner] = useState(false);
   const [playMode, setPlayMode] = useState<"bot" | "online">("bot");
+  const [inRoom, setInRoom] = useState(false);
   const onCompletedRef = useRef(onCompleted);
   onCompletedRef.current = onCompleted;
 
@@ -420,7 +421,13 @@ export function BoardGameArena({
             role="tab"
             aria-selected={playMode === "bot"}
             className={playMode === "bot" ? "active" : ""}
-            onClick={() => setPlayMode("bot")}
+            onClick={() => {
+              if (inRoom) {
+                setError(t("community.games.rooms.leaveBeforeSwitch"));
+                return;
+              }
+              setPlayMode("bot");
+            }}
           >
             {t("community.games.rooms.botMode")}
           </button>
@@ -443,7 +450,10 @@ export function BoardGameArena({
       ) : null}
 
       {playMode === "online" ? (
-        <BoardRoomsPanel gameType={gameType} onActiveChange={onActiveChange} />
+        <>
+          {error ? <p className="board-rooms-error" role="alert">{error}</p> : null}
+          <BoardRoomsPanel gameType={gameType} onActiveChange={onActiveChange} onRoomChange={setInRoom} onCompleted={onCompleted} />
+        </>
       ) : (
         <>
       <div className="board-game-points">

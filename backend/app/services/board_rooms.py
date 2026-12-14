@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.security import hash_password, verify_password
 from app.models import BoardRoom, User
-from app.services import board_games
+from app.services import board_games, game_scores
+from app.services.realtime import room_manager
 
 PRESENCE_TTL = timedelta(seconds=120)
 VOTE_TTL = timedelta(seconds=60)
@@ -29,12 +30,15 @@ def _now() -> datetime:
 
 
 def _finish_for_departure(data: dict, game_type: str, user_id: str) -> None:
+    was_seated = user_id in data["seats"]
     if data["state"] and not data["state"]["terminal"] and user_id in data["seats"]:
         side = SIDES[game_type][data["seats"].index(user_id)]
         data["state"] = board_games.forfeit_room_game(game_type, data["state"], side)
         data["seats"] = [None, None]
     else:
         data["seats"] = [None if seat == user_id else seat for seat in data["seats"]]
+    if was_seated:
+        data["ready"] = []
 
 
 def _remove_member(data: dict, game_type: str, user_id: str) -> None:
@@ -48,11 +52,11 @@ def _remove_member(data: dict, game_type: str, user_id: str) -> None:
 
 def _prune(data: dict, game_type: str, now: datetime) -> None:
     expired = [
-        member["id"] for member in data["members"]
+        member for member in data["members"]
         if datetime.fromisoformat(member["seenAt"]) <= now - PRESENCE_TTL
     ]
-    for user_id in expired:
-        _remove_member(data, game_type, user_id)
+    for member in sorted(expired, key=lambda item: item["seenAt"]):
+        _remove_member(data, game_type, member["id"])
     vote = data["vote"]
     if vote and datetime.fromisoformat(vote["expiresAt"]) <= now:
         data["vote"] = None
@@ -66,6 +70,7 @@ def _public(room: BoardRoom, data: dict) -> dict:
         "hostId": data["hostId"],
         "members": [{"id": member["id"], "name": member["name"]} for member in data["members"]],
         "seats": data["seats"],
+        "ready": data.get("ready", []),
         "state": data["state"],
         "initialState": board_games.create_game(room.game_type),
         "players": data["players"],
@@ -83,11 +88,22 @@ async def _locked(db: AsyncSession, room_id: uuid.UUID) -> BoardRoom:
 
 
 async def _save(db: AsyncSession, room: BoardRoom, data: dict, now: datetime) -> dict:
+    previous = _public(room, room.data)
     data["revision"] += 1
     room.data = data
     room.updated_at = now
     await db.commit()
-    return _public(room, data)
+    current = _public(room, data)
+    previous.pop("revision")
+    if previous != {key: value for key, value in current.items() if key != "revision"}:
+        await room_manager.publish_room(current)
+    return current
+
+
+async def _settle(db: AsyncSession, room: BoardRoom, data: dict, previous_state: dict | None) -> None:
+    state = data["state"]
+    if previous_state and not previous_state["terminal"] and state and state["terminal"]:
+        await game_scores.record_pvp_result(db, room.game_type, state, data["players"], SIDES[room.game_type])
 
 
 async def list_rooms(db: AsyncSession, game_type: str) -> list[dict]:
@@ -117,6 +133,7 @@ async def create_room(db: AsyncSession, game_type: str, name: str, password: str
         "hostId": user_id,
         "members": [{"id": user_id, "name": user.display_name, "seenAt": now.isoformat()}],
         "seats": [None, None],
+        "ready": [],
         "state": None,
         "players": [],
         "messages": [],
@@ -135,10 +152,13 @@ async def join_room(db: AsyncSession, room_id: uuid.UUID, password: str, user: U
     room = await _locked(db, room_id)
     now = _now()
     data = deepcopy(room.data)
+    previous_state = deepcopy(data["state"])
     _prune(data, room.game_type, now)
+    await _settle(db, room, data, previous_state)
     if not data["members"]:
         await db.delete(room)
         await db.commit()
+        await room_manager.close_room(str(room_id))
         raise AppError("Phòng đã đóng.", 404)
     user_id = str(user.id)
     if user_id in data["banned"]:
@@ -159,10 +179,13 @@ async def room_action(db: AsyncSession, room_id: uuid.UUID, user: User, action: 
     room = await _locked(db, room_id)
     now = _now()
     data = deepcopy(room.data)
+    previous_state = deepcopy(data["state"])
     _prune(data, room.game_type, now)
+    await _settle(db, room, data, previous_state)
     if not data["members"]:
         await db.delete(room)
         await db.commit()
+        await room_manager.close_room(str(room_id))
         raise AppError("Phòng đã đóng.", 404)
     user_id = str(user.id)
     member = next((item for item in data["members"] if item["id"] == user_id), None)
@@ -176,8 +199,12 @@ async def room_action(db: AsyncSession, room_id: uuid.UUID, user: User, action: 
     elif action == "close":
         if data["hostId"] != user_id:
             raise AppError("Chỉ chủ phòng có thể đóng phòng.", 403)
+        if active and user_id in data["seats"]:
+            _finish_for_departure(data, room.game_type, user_id)
+            await _settle(db, room, data, state)
         await db.delete(room)
         await db.commit()
+        await room_manager.close_room(str(room_id))
         return {"closed": True}
     elif action == "leave":
         if active and user_id in data["seats"]:
@@ -186,6 +213,7 @@ async def room_action(db: AsyncSession, room_id: uuid.UUID, user: User, action: 
         if not data["members"]:
             await db.delete(room)
             await db.commit()
+            await room_manager.close_room(str(room_id))
         else:
             await _save(db, room, data, now)
         return {"left": True}
@@ -198,14 +226,22 @@ async def room_action(db: AsyncSession, room_id: uuid.UUID, user: User, action: 
         if user_id in data["seats"] and data["seats"][seat] != user_id:
             raise AppError("Hãy rời ghế hiện tại trước.", 409)
         data["seats"][seat] = None if data["seats"][seat] == user_id else user_id
+        data["ready"] = []
     elif action == "start":
         if active or None in data["seats"] or user_id not in data["seats"]:
             raise AppError("Cần hai người chơi để bắt đầu.", 409)
-        data["state"] = board_games.create_game(room.game_type)
-        data["players"] = [
-            {"id": seat, "name": next(item["name"] for item in data["members"] if item["id"] == seat)}
-            for seat in data["seats"]
-        ]
+        ready = data.setdefault("ready", [])
+        if user_id in ready:
+            ready.remove(user_id)
+        else:
+            ready.append(user_id)
+        if all(seat in ready for seat in data["seats"]):
+            data["state"] = board_games.create_game(room.game_type)
+            data["players"] = [
+                {"id": seat, "name": next(item["name"] for item in data["members"] if item["id"] == seat)}
+                for seat in data["seats"]
+            ]
+            data["ready"] = []
     elif action == "move":
         if not active or user_id not in data["seats"]:
             raise AppError("Bạn không đang chơi.", 403)
@@ -217,12 +253,14 @@ async def room_action(db: AsyncSession, room_id: uuid.UUID, user: User, action: 
             raise AppError("Nước đi không hợp lệ.", 400) from error
         if data["state"]["terminal"]:
             data["seats"] = [None, None]
+            await _settle(db, room, data, state)
     elif action == "surrender":
         if not active or user_id not in data["seats"]:
             raise AppError("Bạn không đang chơi.", 403)
         side = SIDES[room.game_type][data["seats"].index(user_id)]
         data["state"] = board_games.forfeit_room_game(room.game_type, state, side)
         data["seats"] = [None, None]
+        await _settle(db, room, data, state)
     elif action == "chat":
         text = payload.get("message")
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1000:
@@ -270,6 +308,14 @@ async def cleanup_rooms(db: AsyncSession) -> None:
     rooms = (await db.scalars(
         select(BoardRoom).where(BoardRoom.updated_at <= now - PRESENCE_TTL).with_for_update(skip_locked=True).limit(100)
     )).all()
+    closed_ids = []
     for room in rooms:
+        data = deepcopy(room.data)
+        previous_state = deepcopy(data["state"])
+        _prune(data, room.game_type, now)
+        await _settle(db, room, data, previous_state)
+        closed_ids.append(str(room.id))
         await db.delete(room)
     await db.commit()
+    for room_id in closed_ids:
+        await room_manager.close_room(room_id)

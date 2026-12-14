@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Flag, LockKeyhole, LogOut, MessageCircle, RefreshCw, Send, UserPlus, Users, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Flag, LoaderCircle, LockKeyhole, LogOut, MessageCircle, RefreshCw, Send, UserPlus, Users, X } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useDialog } from "@/components/ui/confirm-dialog";
+import { PasswordField, TextField } from "@/components/ui/form-controls";
 import { useI18n } from "@/i18n/i18n-provider";
 import { boardRoomsApi, type BoardRoom, type RoomSummary } from "@/lib/api/board-rooms";
+import { ApiError } from "@/lib/api/client";
 import type { BoardGameApiType } from "@/lib/api/community";
 import { CaroMark, ChessPiece, describePiece, XiangqiPiece } from "./board-pieces";
 
@@ -15,13 +17,18 @@ const SIDES: Record<BoardGameApiType, [string, string]> = {
   go: ["black", "white"],
   caro: ["x", "o"],
 };
+const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws/feed";
 
 export function BoardRoomsPanel({
   gameType,
   onActiveChange,
+  onRoomChange,
+  onCompleted,
 }: {
   gameType: BoardGameApiType;
   onActiveChange: (active: boolean) => void;
+  onRoomChange: (inRoom: boolean) => void;
+  onCompleted: () => void;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -36,11 +43,16 @@ export function BoardRoomsPanel({
   const [selectedCell, setSelectedCell] = useState<[number, number] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const completedRef = useRef(false);
+  const roomRequestInFlight = useRef(false);
+
+  function applyRoom(next: BoardRoom) {
+    setRoom((current) => current && current.id === next.id && next.revision >= current.revision ? next : current);
+  }
 
   const refreshRooms = useCallback(async () => {
     try {
       setRooms((await boardRoomsApi.list(gameType)).rooms);
-      setError("");
     } catch {
       setError(t("community.games.rooms.operationError"));
     }
@@ -55,19 +67,119 @@ export function BoardRoomsPanel({
   }, [room, onActiveChange]);
 
   useEffect(() => {
+    onRoomChange(Boolean(room));
+    return () => onRoomChange(false);
+  }, [room?.id, onRoomChange]);
+
+  useEffect(() => {
+    if (!room?.state || !room.state.terminal) {
+      completedRef.current = false;
+    } else if (!completedRef.current && room.players.some((player) => player.id === user?.id)) {
+      completedRef.current = true;
+      onCompleted();
+    }
+  }, [room, user?.id, onCompleted]);
+
+  useEffect(() => {
     if (!room) return;
-    const interval = window.setInterval(() => {
-      void boardRoomsApi.action(room.id, "heartbeat").then((result) => {
-        if (!("left" in result) && !("closed" in result)) setRoom(result);
-      }).catch(() => {
-        setError(t("community.games.rooms.reconnecting"));
+    const roomId = room.id;
+    let cancelled = false;
+    let ended = false;
+    let socket: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let lastHeartbeat = 0;
+    let lastPing = 0;
+
+    function syncRoom() {
+      lastHeartbeat = Date.now();
+      void boardRoomsApi.action(roomId, "heartbeat").then((result) => {
+        if (cancelled) return;
+        if (!("left" in result) && !("closed" in result)) {
+          applyRoom(result);
+          if (socket?.readyState === WebSocket.OPEN) {
+            setError((current) => current === t("community.games.rooms.reconnecting") ? "" : current);
+          }
+        }
+      }).catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          ended = true;
+          socket?.close();
+          setRoom((current) => current?.id === roomId ? null : current);
+          setError(t("community.games.rooms.disconnected"));
+          onCompleted();
+        } else {
+          setError(t("community.games.rooms.reconnecting"));
+        }
       });
+    }
+
+    function connect() {
+      if (cancelled || ended) return;
+      const url = new URL(WS_URL);
+      if (["localhost", "127.0.0.1"].includes(url.hostname) && ["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+        url.hostname = window.location.hostname;
+      }
+      url.pathname = url.pathname.replace(/\/feed\/?$/, `/rooms/${encodeURIComponent(roomId)}`);
+      socket = new WebSocket(url);
+      const current = socket;
+      current.onopen = () => {
+        if (cancelled) return;
+        attempts = 0;
+        syncRoom();
+      };
+      current.onmessage = (message) => {
+        if (cancelled || message.data === "pong") return;
+        try {
+          const event: { type?: string; room?: BoardRoom } = JSON.parse(message.data as string);
+          if (event.type === "room.updated" && event.room?.id === roomId && typeof event.room.revision === "number") {
+            applyRoom(event.room);
+            setError((value) => value === t("community.games.rooms.reconnecting") ? "" : value);
+          } else if (event.type === "room.closed" || event.type === "room.removed") {
+            ended = true;
+            setRoom((value) => value?.id === roomId ? null : value);
+            setError(t("community.games.rooms.disconnected"));
+            onCompleted();
+            void refreshRooms();
+          }
+        } catch (err) {
+          console.error("Invalid room WebSocket message", err);
+          current.close();
+        }
+      };
+      current.onclose = () => {
+        if (cancelled || ended) return;
+        setError(t("community.games.rooms.reconnecting"));
+        const delay = Math.min(1000 * 2 ** attempts, 15000);
+        attempts += 1;
+        retryTimer = setTimeout(connect, delay);
+      };
+    }
+
+    connect();
+    const interval = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN) {
+        if (Date.now() - lastPing >= 20000) {
+          socket.send("ping");
+          lastPing = Date.now();
+        }
+        if (Date.now() - lastHeartbeat >= 20000) syncRoom();
+      } else {
+        syncRoom();
+      }
     }, 4000);
-    return () => window.clearInterval(interval);
-  }, [room?.id, t]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.clearTimeout(retryTimer);
+      socket?.close();
+    };
+  }, [room?.id, t, onCompleted, refreshRooms]);
 
   async function createRoom() {
-    if (!roomName.trim() || roomPassword.length < 4) return;
+    if (roomRequestInFlight.current || !roomName.trim() || roomPassword.length < 4) return;
+    roomRequestInFlight.current = true;
     setLoading(true);
     setError("");
     try {
@@ -75,15 +187,21 @@ export function BoardRoomsPanel({
       setRoom(result.room);
       setRoomName("");
       setRoomPassword("");
-    } catch {
-      setError(t("community.games.rooms.operationError"));
+    } catch (err) {
+      setError(t(err instanceof ApiError && err.status === 0
+        ? "community.games.rooms.createConnectionError"
+        : err instanceof ApiError && err.status === 429
+          ? "community.games.rooms.rateLimitError"
+          : "community.games.rooms.operationError"));
     } finally {
+      roomRequestInFlight.current = false;
       setLoading(false);
     }
   }
 
   async function joinRoom() {
-    if (!joinRoomId) return;
+    if (roomRequestInFlight.current || !joinRoomId || joinPassword.length < 4) return;
+    roomRequestInFlight.current = true;
     setLoading(true);
     setError("");
     try {
@@ -91,30 +209,42 @@ export function BoardRoomsPanel({
       setRoom(result.room);
       setJoinRoomId(null);
       setJoinPassword("");
-    } catch {
-      setError(t("community.games.rooms.operationError"));
+    } catch (err) {
+      setError(t(err instanceof ApiError && err.status === 429
+        ? "community.games.rooms.rateLimitError"
+        : "community.games.rooms.operationError"));
     } finally {
+      roomRequestInFlight.current = false;
       setLoading(false);
     }
   }
 
-  async function act(action: Parameters<typeof boardRoomsApi.action>[1], payload?: object) {
-    if (!room) return;
+  async function act(action: Parameters<typeof boardRoomsApi.action>[1], payload?: object): Promise<boolean> {
+    if (!room) return false;
     setLoading(true);
     setError("");
     try {
       const result = await boardRoomsApi.action(room.id, action, payload);
       if ("closed" in result) {
+        onCompleted();
         setRoom(null);
+        setError("");
         await refreshRooms();
       } else if ("left" in result) {
         setRoom(null);
+        setError("");
         await refreshRooms();
       } else {
-        setRoom(result);
+        if (result.state?.terminal && !room.state?.terminal && result.players.some((player) => player.id === user?.id)) {
+          completedRef.current = true;
+          onCompleted();
+        }
+        applyRoom(result);
       }
+      return true;
     } catch {
       setError(t("community.games.rooms.operationError"));
+      return false;
     } finally {
       setLoading(false);
     }
@@ -129,7 +259,7 @@ export function BoardRoomsPanel({
         confirmLabel: t("community.games.rooms.surrender"),
         tone: "danger",
       }))) return;
-      await act("surrender");
+      if (!(await act("surrender"))) return;
     }
     await act("leave");
   }
@@ -164,7 +294,7 @@ export function BoardRoomsPanel({
             <h2>{t("community.games.rooms.title")}</h2>
             <p>{t("community.games.rooms.introduction")}</p>
           </div>
-          <button type="button" className="board-rooms-icon-button" onClick={() => void refreshRooms()} aria-label={t("community.games.rooms.refresh")}>
+          <button type="button" className="board-rooms-icon-button" onClick={() => { setError(""); void refreshRooms(); }} aria-label={t("community.games.rooms.refresh")}>
             <RefreshCw size={16} />
           </button>
         </div>
@@ -172,23 +302,18 @@ export function BoardRoomsPanel({
         {!user ? (
           <p className="board-rooms-notice">{t("community.games.rooms.signIn")}</p>
         ) : (
-          <div className="board-rooms-create">
-            <label>
-              <span>{t("community.games.rooms.name")}</span>
-              <input value={roomName} maxLength={80} onChange={(event) => setRoomName(event.target.value)} />
-            </label>
-            <label>
-              <span>{t("community.games.rooms.password")}</span>
-              <div className="board-rooms-password">
-                <LockKeyhole size={15} />
-                <input type="password" value={roomPassword} maxLength={128} onChange={(event) => setRoomPassword(event.target.value)} />
-              </div>
-              <small>{t("community.games.rooms.passwordHint")}</small>
-            </label>
-            <button type="button" className="community-quiz-primary" disabled={loading || roomName.trim().length === 0 || roomPassword.length < 4} onClick={() => void createRoom()}>
-              <UserPlus size={16} /> {t("community.games.rooms.create")}
+          <form className="board-rooms-create" aria-busy={loading} onSubmit={(event) => { event.preventDefault(); void createRoom(); }}>
+            <TextField id="board-room-name" label={t("community.games.rooms.name")} value={roomName} maxLength={80} autoComplete="off" disabled={loading} onChange={(event) => setRoomName(event.target.value)} />
+            <div className="board-rooms-create-password">
+              <PasswordField id="board-room-password" label={t("community.games.rooms.password")} icon={LockKeyhole} value={roomPassword} maxLength={128} autoComplete="new-password" disabled={loading} aria-describedby="board-room-password-hint" aria-invalid={roomPassword.length > 0 && roomPassword.length < 4} onChange={(event) => setRoomPassword(event.target.value)} />
+              <small id="board-room-password-hint" className={roomPassword.length > 0 && roomPassword.length < 4 ? "invalid" : undefined}>{t("community.games.rooms.passwordHint")}</small>
+            </div>
+            <button type="submit" className="community-quiz-primary" aria-live="polite" disabled={loading || roomName.trim().length === 0 || roomPassword.length < 4}>
+              {loading ? <LoaderCircle className="ui-spin" size={16} aria-hidden="true" /> : <UserPlus size={16} aria-hidden="true" />}
+              {t(loading ? "community.games.rooms.creating" : "community.games.rooms.create")}
             </button>
-          </div>
+            {error && !joinRoomId ? <p className="board-rooms-error" role="alert">{error}</p> : null}
+          </form>
         )}
 
         <section className="board-rooms-list">
@@ -201,7 +326,7 @@ export function BoardRoomsPanel({
                 <span><Users size={14} /> {t("community.games.rooms.membersCount", { count: item.memberCount })}</span>
               </div>
               {user ? (
-                <button type="button" className="community-quiz-primary" onClick={() => setJoinRoomId(item.id)}>
+                <button type="button" className="community-quiz-primary" onClick={() => { setError(""); setJoinPassword(""); setJoinRoomId(item.id); }}>
                   {t("community.games.rooms.join")}
                 </button>
               ) : null}
@@ -210,21 +335,25 @@ export function BoardRoomsPanel({
         </section>
 
         {joinRoomId ? (
-          <div className="board-rooms-dialog" role="dialog" aria-modal="true">
-            <div>
-              <h3>{t("community.games.rooms.joinTitle", { name: rooms.find((item) => item.id === joinRoomId)?.name ?? "" })}</h3>
-              <label>
-                <span>{t("community.games.rooms.password")}</span>
-                <input type="password" value={joinPassword} maxLength={128} onChange={(event) => setJoinPassword(event.target.value)} />
-              </label>
-              <div>
-                <button type="button" className="community-quiz-secondary" onClick={() => setJoinRoomId(null)}>{t("community.games.rooms.cancel")}</button>
-                <button type="button" className="community-quiz-primary" disabled={loading || joinPassword.length < 4} onClick={() => void joinRoom()}>{t("community.games.rooms.join")}</button>
+          <div className="board-rooms-dialog" role="dialog" aria-modal="true" aria-labelledby="board-room-join-title">
+            <form onSubmit={(event) => { event.preventDefault(); void joinRoom(); }} aria-busy={loading}>
+              <h3 id="board-room-join-title">{t("community.games.rooms.joinTitle", { name: rooms.find((item) => item.id === joinRoomId)?.name ?? "" })}</h3>
+              <div className="board-rooms-create-password">
+                <PasswordField id="board-room-join-password" label={t("community.games.rooms.password")} icon={LockKeyhole} value={joinPassword} maxLength={128} autoComplete="current-password" autoFocus disabled={loading} aria-describedby="board-room-join-hint" aria-invalid={joinPassword.length > 0 && joinPassword.length < 4} onChange={(event) => setJoinPassword(event.target.value)} />
+                <small id="board-room-join-hint" className={joinPassword.length > 0 && joinPassword.length < 4 ? "invalid" : undefined}>{t("community.games.rooms.passwordHint")}</small>
               </div>
-            </div>
+              {error ? <p className="board-rooms-error" role="alert">{error}</p> : null}
+              <div>
+                <button type="button" className="community-quiz-secondary" disabled={loading} onClick={() => { setJoinRoomId(null); setError(""); }}>{t("community.games.rooms.cancel")}</button>
+                <button type="submit" className="community-quiz-primary" aria-live="polite" disabled={loading || joinPassword.length < 4}>
+                  {loading ? <LoaderCircle className="ui-spin" size={16} aria-hidden="true" /> : null}
+                  {t(loading ? "community.games.rooms.joining" : "community.games.rooms.join")}
+                </button>
+              </div>
+            </form>
           </div>
         ) : null}
-        {error ? <p className="board-rooms-error" role="alert">{error}</p> : null}
+        {error && !user ? <p className="board-rooms-error" role="alert">{error}</p> : null}
       </div>
     );
   }
@@ -235,6 +364,7 @@ export function BoardRoomsPanel({
   const grid = state?.board ?? [];
   const active = Boolean(state && !state.terminal);
   const finished = Boolean(state?.terminal);
+  const ready = room.ready ?? [];
 
   function chooseCell(row: number, column: number) {
     if (!room || !state || !active || loading || !ownSide || state.turn !== ownSide) return;
@@ -290,7 +420,10 @@ export function BoardRoomsPanel({
               <div className="board-room-seat" key={seat}>
                 <span>{t("community.games.rooms.seat", { number: seat + 1 })}</span>
                 {room.seats[seat] ? (
-                  <strong>{room.players.find((player) => player.id === room.seats[seat])?.name ?? room.members.find((member) => member.id === room.seats[seat])?.name}</strong>
+                  <div className="board-room-seat-player">
+                    <strong>{room.members.find((member) => member.id === room.seats[seat])?.name}</strong>
+                    {!active && ready.includes(room.seats[seat] ?? "") ? <small>{t("community.games.rooms.readyLabel")}</small> : null}
+                  </div>
                 ) : (
                   <button type="button" disabled={loading || active} onClick={() => void act("seat", { seat })}>{t("community.games.rooms.takeSeat")}</button>
                 )}
@@ -299,8 +432,13 @@ export function BoardRoomsPanel({
             {room.seats.includes(user?.id ?? "") ? (
               <button type="button" className="community-quiz-secondary" disabled={active || loading} onClick={() => void act("seat", { seat: seatIndex })}>{t("community.games.rooms.leaveSeat")}</button>
             ) : null}
-            {room.seats.every(Boolean) && room.hostId === user?.id && !active ? (
-              <button type="button" className="community-quiz-primary" disabled={loading} onClick={() => void act("start")}>{t("community.games.rooms.start")}</button>
+            {room.seats.every(Boolean) && seatIndex >= 0 && !active ? (
+              <button type="button" className="community-quiz-primary" disabled={loading} aria-pressed={ready.includes(user?.id ?? "")} onClick={() => void act("start")}>
+                {ready.includes(user?.id ?? "") ? t("community.games.rooms.cancelReady") : t("community.games.rooms.start")}
+              </button>
+            ) : null}
+            {room.seats.every(Boolean) && !active ? (
+              <p role="status">{t("community.games.rooms.readyCount", { count: ready.length })}</p>
             ) : null}
             {!room.seats.every(Boolean) ? <p>{t("community.games.rooms.waiting")}</p> : null}
           </section>
@@ -345,7 +483,7 @@ export function BoardRoomsPanel({
                   ? state.result === "draw"
                     ? t("community.games.rooms.draw")
                     : t("community.games.rooms.wins", { name: room.players.find((player) => {
-                        const index = room.seats.findIndex((id) => id === player.id);
+                        const index = room.players.findIndex((item) => item.id === player.id);
                         return index >= 0 && SIDES[gameType][index] === state.winner;
                       })?.name ?? String(state.winner ?? "") })
                   : turnName
@@ -395,11 +533,18 @@ export function BoardRoomsPanel({
                 </div>
               </div>
               {active && room.seats.includes(user?.id ?? "") ? (
-                <button type="button" className="community-quiz-secondary board-room-surrender" disabled={loading} onClick={() => void surrender()}>
-                  <Flag size={15} /> {t("community.games.rooms.surrender")}
-                </button>
+                <div className="board-room-actions">
+                  {gameType === "go" ? (
+                    <button type="button" className="community-quiz-secondary" disabled={loading || state.turn !== ownSide} onClick={() => void act("move", { move: { pass: true } })}>
+                      {t("community.games.rooms.pass")}
+                    </button>
+                  ) : null}
+                  <button type="button" className="community-quiz-secondary board-room-surrender" disabled={loading} onClick={() => void surrender()}>
+                    <Flag size={15} /> {t("community.games.rooms.surrender")}
+                  </button>
+                </div>
               ) : null}
-              {finished ? <p className="board-rooms-no-points">{t("community.games.rooms.noPoints")}</p> : null}
+              {finished ? <p className="board-rooms-no-points">{t("community.games.rooms.points")}</p> : null}
             </>
           )}
           {error ? <p className="board-rooms-error" role="alert">{error}</p> : null}
@@ -420,8 +565,9 @@ export function BoardRoomsPanel({
             event.preventDefault();
             if (chatMessage.trim()) {
               const message = chatMessage.trim();
-              setChatMessage("");
-              void act("chat", { message });
+              void act("chat", { message }).then((sent) => {
+                if (sent) setChatMessage((current) => current.trim() === message ? "" : current);
+              });
             }
           }}>
             <input value={chatMessage} maxLength={1000} placeholder={t("community.games.rooms.chatPlaceholder")} onChange={(event) => setChatMessage(event.target.value)} />
