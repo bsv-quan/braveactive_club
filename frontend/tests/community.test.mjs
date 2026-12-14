@@ -5,6 +5,7 @@ import en from "../src/i18n/messages/en.ts";
 import ja from "../src/i18n/messages/ja.ts";
 import vi from "../src/i18n/messages/vi.ts";
 import { activityParticipantCount, ownActivityParticipant, selectUpcomingActivities, upcomingDayOffset } from "../src/lib/activities.ts";
+import { toggleRoomFullscreen } from "../src/lib/games/room-fullscreen.ts";
 import {
   ARCADE_GAMES,
   getArcadeGameByApiType,
@@ -37,6 +38,25 @@ function collectLeafPaths(record, prefix = "") {
   }
   return paths.sort();
 }
+
+test("room fullscreen enters and exits native mode, falling back only when unavailable", async () => {
+  let entered = 0;
+  let exited = 0;
+  const element = { requestFullscreen: async () => { entered += 1; } };
+  const doc = { fullscreenEnabled: true, fullscreenElement: null, exitFullscreen: async () => { exited += 1; } };
+  assert.equal(await toggleRoomFullscreen(element, doc, null), "native");
+  assert.equal(entered, 1);
+  doc.fullscreenElement = element;
+  assert.equal(await toggleRoomFullscreen(element, doc, "native"), null);
+  assert.equal(exited, 1);
+  doc.fullscreenElement = null;
+  doc.fullscreenEnabled = false;
+  assert.equal(await toggleRoomFullscreen(element, doc, null), "viewport");
+  assert.equal(await toggleRoomFullscreen(element, doc, "viewport"), null);
+  assert.equal(await toggleRoomFullscreen({}, { fullscreenElement: null }, null), "viewport");
+  const denied = new Error("Fullscreen denied");
+  await assert.rejects(toggleRoomFullscreen({ requestFullscreen: async () => { throw denied; } }, { fullscreenEnabled: true }, null), denied);
+});
 
 test("activity guest totals and ownership handle legacy and same-name registrations", () => {
   const activity = {
