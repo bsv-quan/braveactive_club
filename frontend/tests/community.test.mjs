@@ -4,7 +4,7 @@ import test from "node:test";
 import en from "../src/i18n/messages/en.ts";
 import ja from "../src/i18n/messages/ja.ts";
 import vi from "../src/i18n/messages/vi.ts";
-import { selectUpcomingActivities, upcomingDayOffset } from "../src/lib/activities.ts";
+import { activityParticipantCount, ownActivityParticipant, selectUpcomingActivities, upcomingDayOffset } from "../src/lib/activities.ts";
 import {
   ARCADE_GAMES,
   getArcadeGameByApiType,
@@ -37,6 +37,21 @@ function collectLeafPaths(record, prefix = "") {
   }
   return paths.sort();
 }
+
+test("activity guest totals and ownership handle legacy and same-name registrations", () => {
+  const activity = {
+    participants: ["Alex", "Sam"],
+    participantDetails: [
+      { name: "Alex", userId: "owner", guestCount: 2 },
+      { name: "Sam", userId: null, guestCount: 0 },
+    ],
+  };
+  assert.equal(activityParticipantCount(activity), 4);
+  assert.equal(ownActivityParticipant(activity, { id: "owner", displayName: "New name" }).name, "Alex");
+  assert.equal(ownActivityParticipant(activity, { id: "other", displayName: "Alex" }), undefined);
+  assert.equal(ownActivityParticipant(activity, { id: "other", displayName: " Sam " }).name, "Sam");
+  assert.equal(activityParticipantCount({ participants: ["Old"] }), 1);
+});
 
 test("selectUpcomingActivities filters past/non-scheduled items, deduplicates series, and resolves root detailId", () => {
   const now = new Date("2026-11-27T15:00:00+07:00");

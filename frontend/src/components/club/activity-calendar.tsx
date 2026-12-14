@@ -24,7 +24,8 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/i18n/i18n-provider";
 import { apiJson, errorMessage } from "@/lib/api/client";
-import { upcomingDayOffset, type ClubActivity } from "@/lib/activities";
+import { activityParticipantCount, upcomingDayOffset, type ClubActivity } from "@/lib/activities";
+import { ActivityGuests } from "./activity-guests";
 import { foldSearchText } from "@/lib/community-filters";
 import {
   categoryColor,
@@ -85,7 +86,7 @@ type ActivityCalendarProps = {
   onClearDateFilter: () => void;
   onRetryActivities: () => void;
   onOpenActivity: (activity: ClubActivity) => void;
-  onActivityJoined: (activityId: string, name: string) => void;
+  onActivityJoined: (activityId: string, name: string, guestCount: number) => void;
 };
 
 function activityDayKey(activity: ClubActivity): string | null {
@@ -144,6 +145,7 @@ function ActivityCalendarSectionBase({
   const [joiningActivityId, setJoiningActivityId] = useState<string | null>(null);
   const [joinError, setJoinError] = useState("");
   const [joinLoading, setJoinLoading] = useState(false);
+  const [guestCount, setGuestCount] = useState(0);
 
   const todayKey = dateKey(new Date());
   const selectedDay = new Date(`${selectedDate}T00:00:00`);
@@ -205,11 +207,12 @@ function ActivityCalendarSectionBase({
     try {
       const data = await apiJson<{ name?: string }>(
         `/api/activities/${activity.id}/join`,
-        { method: "POST" },
+        { method: "POST", json: { guestCount } },
       );
       if (!data.name) throw new Error(t("club.calendar.joinNotConfirmed"));
-      onActivityJoined(activity.id, data.name);
+      onActivityJoined(activity.id, data.name, guestCount);
       setJoiningActivityId(null);
+      setGuestCount(0);
     } catch (error) {
       setJoinError(errorMessage(error, t("club.calendar.joinFailed")));
     } finally {
@@ -427,7 +430,7 @@ function ActivityCalendarSectionBase({
                         ) : null}
                         <span>
                           <Users size={13} aria-hidden="true" />{" "}
-                          {t("club.calendar.participants", { count: activity.participants.length })}
+                          {t("club.calendar.participants", { count: activityParticipantCount(activity) })}
                         </span>
                         <span>
                           <User size={13} aria-hidden="true" /> {activity.creator}
@@ -454,6 +457,7 @@ function ActivityCalendarSectionBase({
                               aria-expanded={joiningActivityId === activity.id}
                               onClick={() => {
                                 setJoinError("");
+                                setGuestCount(0);
                                 setJoiningActivityId((current) =>
                                   current === activity.id ? null : activity.id,
                                 );
@@ -478,6 +482,7 @@ function ActivityCalendarSectionBase({
                           onSubmit={(event) => void joinActivity(event, activity)}
                         >
                           <p>{t("club.calendar.joinOnDay", { date: activityDayLabel })}</p>
+                          <ActivityGuests value={guestCount} disabled={joinLoading} onChange={setGuestCount} />
                           <div>
                             <button className="button-primary" disabled={joinLoading}>
                               {joinLoading ? "..." : t("club.calendar.register")}

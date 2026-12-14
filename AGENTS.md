@@ -1,12 +1,21 @@
 # Huong dan cho coding agent
 
+## Khoi tao va khoi phuc ngu canh
+
+Thuc hien khi bat dau phien moi hoac sau khi ngu canh bi rut gon:
+
+1. Doc yeu cau hien tai, thong tin ban giao/checkpoint neu co va file huong dan nay. Khong gia dinh rang cong viec hoac kiem thu truoc do da hoan thanh neu chua co ket qua xac nhan.
+2. Kiem tra `git status --short --branch`; doc diff lien quan truoc khi sua va giu nguyen thay doi co san cua nguoi dung.
+3. Liet ke tai lieu Markdown va huong dan trong repo. Doc `README.md`, `AI_PIPELINES.md`, `docs/web-concept-and-flow.md`, `.github/copilot-instructions.md` va cac huong dan ap dung. Voi frontend, doc them `frontend/AGENTS.md` va tai lieu Next.js lien quan truoc khi sua code. Cac tai lieu tham khao theo chuyen de can duoc doc khi cong viec lien quan.
+4. Khao sat source, test va pattern lien quan truoc khi thuc hien. Neu tai lieu khac source, kiem tra source va test thay vi gia dinh tai lieu con moi.
+5. Kiem tra `docker compose ps` truoc khi dung Docker; khong tu y khoi dong lai, rebuild hoac dung stack dang duoc su dung. Khi can test, chay trong Docker theo huong dan ben duoi.
+6. Bao cao ro pham vi da doc, ket qua kiem tra va viec chua xac minh; khong khang dinh da doc hoac da test neu chua thuc hien.
+
 ## Quy trinh moi lan lam viec
 
-1. Doc huong dan nay va phan README lien quan den tinh nang dang sua.
-2. Kiem tra trang thai Git truoc khi sua; giu nguyen cac thay doi co san cua nguoi dung.
-3. Tim file va cach lam tuong tu trong dung phan cua repo truoc khi tao file hoac them pattern moi.
-4. Sua dung pham vi, cap nhat migration/tai lieu lien quan neu can, sau do chay cac lenh kiem tra phu hop o ben duoi.
-5. Kiem tra diff cuoi cung va bao cao ro file da sua, lenh da chay, ket qua va viec chua the xac minh.
+1. Thuc hien quy trinh khoi tao ngu canh o tren.
+2. Sua dung pham vi, cap nhat migration/tai lieu lien quan neu can, sau do chay cac lenh kiem tra phu hop o ben duoi.
+3. Kiem tra diff cuoi cung va bao cao ro file da sua, lenh da chay, ket qua va viec chua the xac minh.
 
 ## Cau truc repo
 
@@ -21,22 +30,23 @@ Frontend co them quy tac Next.js trong [`frontend/AGENTS.md`](frontend/AGENTS.md
 
 ## Chay va kiem tra
 
-Uu tien Docker Compose cho chay app local va backend integration test:
+Khi can kiem thu, chay test bang Docker. Truoc khi chay backend test, dam bao test database khong duoc su dung boi phien khac; test co the xoa va tao lai bang. Neu moi truong dung chung, dung Compose project rieng voi ten duy nhat thay cho project dang chay.
 
 ```sh
 # Chay stack local (frontend: http://localhost:3003, backend: http://localhost:8008)
+# Chi chay khi can va sau khi kiem tra stack hien co
 docker compose up --build -d
 docker compose ps
 curl -fsS http://localhost:8008/health
 
-# Backend tests: dung test-db rieng, du lieu nam trong tmpfs
-docker compose --profile test run --rm backend-tests
+# Backend tests: thay ten project bang ten duy nhat chua duoc su dung
+docker compose -p braveactive-test-session --profile test run --build --rm backend-tests
 
-# Frontend unit tests (Node.js 22.18+)
-node --test frontend/tests/*.test.mjs
+# Frontend unit tests: can image frontend da build
+docker run --rm --network none --entrypoint sh -v "$PWD/frontend:/workspace:ro" -w /workspace braveactive-local-frontend -c 'node --test tests/*.test.mjs'
 ```
 
-Khong tro `TEST_DATABASE_URL` vao database ung dung hoac production: backend test co the xoa va tao lai bang. Neu chay backend test truc tiep tren may, chi dung mot PostgreSQL test database trong rieng va lam theo README.
+Sau backend test, chi dung `docker compose -p braveactive-test-session --profile test down` neu da xac nhan project do la project rieng vua tao; khong dung `-v`. Khong tro `TEST_DATABASE_URL` vao database ung dung hoac production. Neu chua co image frontend, build image truoc khi test ma khong khoi dong lai stack dang chay.
 
 Neu can chay khong Docker, xem README de cai dependencies va cau hinh `.env`, sau do dung `bash scripts/run.sh`. Khong tu tao them lenh lint/format: `frontend/package.json` hien khong khai bao script lint hoac test tong quat; dung cac lenh test da co.
 

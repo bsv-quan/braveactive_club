@@ -24,7 +24,7 @@ from app.models import (
     Post,
     User,
 )
-from app.schemas.club import ActivityCommentOut, ActivityCreate, ActivityEdit, ActivityOut
+from app.schemas.club import ActivityCommentOut, ActivityCreate, ActivityEdit, ActivityOut, ActivityParticipantOut
 from app.services import ai_content
 from app.services.ai_content import detect_activity_location
 
@@ -114,6 +114,7 @@ def to_activity_out(activity: Activity, repeat_by_series: dict[uuid.UUID, dict])
         created_at=activity.created_at,
         creator=activity.creator,
         participants=[p.name for p in activity.participants],
+        participant_details=[ActivityParticipantOut.model_validate(p) for p in activity.participants],
         comments=[ActivityCommentOut.model_validate(c) for c in activity.comments],
     )
 
@@ -565,12 +566,12 @@ async def delete_activity(db: AsyncSession, user: User, activity_id: uuid.UUID) 
 
 
 # ------------------------------------------------- participation and polls
-async def join_activity(db: AsyncSession, activity_id: uuid.UUID, user: User) -> str:
+async def join_activity(db: AsyncSession, activity_id: uuid.UUID, user: User, guest_count: int = 0) -> str:
     name = validate_person_name(user.display_name)
     await get_activity_or_404(db, activity_id)
     statement = (
         pg_insert(ActivityParticipant)
-        .values(activity_id=activity_id, name_key=name_key(name), name=name)
+        .values(activity_id=activity_id, name_key=name_key(name), name=name, user_id=user.id, guest_count=guest_count)
         .on_conflict_do_nothing()
         .returning(ActivityParticipant.name_key)
     )
@@ -580,15 +581,35 @@ async def join_activity(db: AsyncSession, activity_id: uuid.UUID, user: User) ->
     return name
 
 
+async def update_activity_guests(db: AsyncSession, activity_id: uuid.UUID, user: User, guest_count: int) -> None:
+    await get_activity_or_404(db, activity_id)
+    participant = await db.scalar(
+        select(ActivityParticipant).where(
+            ActivityParticipant.activity_id == activity_id, ActivityParticipant.user_id == user.id
+        )
+    )
+    if not participant:
+        raise AppError("Không tìm thấy đăng ký đã xác minh. Vui lòng đăng ký lại.", 404)
+    participant.guest_count = guest_count
+    await db.commit()
+
+
 async def leave_activity(db: AsyncSession, activity_id: uuid.UUID, user: User) -> str:
     name = validate_person_name(user.display_name, "Tên người tham gia không hợp lệ.")
     await get_activity_or_404(db, activity_id)
-    participant = await db.get(ActivityParticipant, (activity_id, name_key(name)))
+    participant = await db.scalar(
+        select(ActivityParticipant).where(
+            ActivityParticipant.activity_id == activity_id, ActivityParticipant.user_id == user.id
+        )
+    )
+    if not participant:
+        legacy = await db.get(ActivityParticipant, (activity_id, name_key(name)))
+        participant = legacy if legacy and legacy.user_id is None else None
     if not participant:
         raise AppError("Không tìm thấy người tham gia cần xóa.", 404)
     await db.delete(participant)
     await db.commit()
-    return name
+    return participant.name
 
 
 def validate_comment_message(raw_message: str) -> str:

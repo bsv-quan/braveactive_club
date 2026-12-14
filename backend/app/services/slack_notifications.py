@@ -478,9 +478,9 @@ async def build_activity_slack_payload(
         when_human = "Chưa chốt lịch"
 
     emoji, cat_label = _ACTIVITY_CATEGORY_META.get(displayed.category or "", ("⚡", "HOẠT ĐỘNG CLB"))
-    participant_count = len(displayed.participants or [])
+    participant_count = sum(1 + participant.guest_count for participant in displayed.participants)
     if participant_count > 0:
-        participants_text = f"*{participant_count} thành viên* đã giữ chỗ 🔥"
+        participants_text = f"*{participant_count} người* đã giữ chỗ 🔥"
     else:
         participants_text = "Đang mở slot đầu tiên — rủ team ngay!"
 
@@ -645,7 +645,7 @@ async def run_due_attendance_reminders(now: datetime | None = None) -> int:
             else:
                 minimum = activity.attendance_minimum_participants
                 assert minimum is not None
-                if len(activity.participants) >= minimum:
+                if sum(1 + participant.guest_count for participant in activity.participants) >= minimum:
                     activity.attendance_followup_checked_at = now
                     activity.attendance_followup_retry_at = None
                 elif not webhook_configured():
