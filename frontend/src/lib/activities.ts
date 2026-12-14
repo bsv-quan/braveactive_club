@@ -15,6 +15,12 @@ export type ActivityComment = {
   createdAt: string;
 };
 
+export type ActivityParticipant = {
+  name: string;
+  userId: string | null;
+  guestCount: number;
+};
+
 export type ActivityRepeatInterval = "daily" | "weekly" | "monthly";
 export type ActivityRepeatEndType = "never" | "count" | "until";
 
@@ -60,8 +66,24 @@ export type ClubActivity = {
   createdAt: string;
   creator: string;
   participants: string[];
+  participantDetails?: ActivityParticipant[];
   comments?: ActivityComment[];
 };
+
+export function activityParticipantCount(activity: ClubActivity): number {
+  return activity.participants.length + (activity.participantDetails ?? []).reduce(
+    (total, participant) => total + participant.guestCount, 0,
+  );
+}
+
+export function ownActivityParticipant(activity: ClubActivity, user: { id: string; displayName: string }) {
+  const owned = activity.participantDetails?.find((participant) => participant.userId === user.id);
+  if (owned) return owned;
+  const normalize = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  return activity.participantDetails?.find(
+    (participant) => participant.userId === null && normalize(participant.name) === normalize(user.displayName),
+  );
+}
 
 export function activityDay(
   activity: Pick<ClubActivity, "day" | "date">,

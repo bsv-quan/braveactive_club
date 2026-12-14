@@ -4,12 +4,13 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, CalendarDays, Clock, MapPin, MessageCircle, MoreHorizontal, Pencil, Repeat, Settings, Trash2, User, Users } from "lucide-react";
-import { upcomingDayOffset, type ActivityComment, type ClubActivity } from "@/lib/activities";
+import { activityParticipantCount, ownActivityParticipant, upcomingDayOffset, type ActivityComment, type ClubActivity } from "@/lib/activities";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useDialog } from "@/components/ui/confirm-dialog";
 import { ClubFooter, ClubHeader } from "@/components/layout/site-chrome";
 import { ModalFrame } from "@/components/club/activity-modals";
 import { ActivitySlackSettings } from "@/components/club/activity-slack-settings";
+import { ActivityGuests } from "@/components/club/activity-guests";
 import { EmojiTextField } from "@/components/ui/emoji-text-field";
 import { useI18n } from "@/i18n/i18n-provider";
 import { apiJson, errorMessage } from "@/lib/api/client";
@@ -47,12 +48,6 @@ function submitChatOnEnter(
   }
 }
 
-function isOwnParticipant(accountName: string, participantName: string) {
-  const normalize = (value: string) =>
-    value.normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
-  return normalize(accountName) === normalize(participantName);
-}
-
 export default function ActivityDetailPage({
   activityId,
 }: {
@@ -75,6 +70,7 @@ export default function ActivityDetailPage({
   const [refreshError, setRefreshError] = useState("");
   const [joinError, setJoinError] = useState("");
   const [joinLoading, setJoinLoading] = useState(false);
+  const [guestCount, setGuestCount] = useState(0);
   const [showRepeatDatePicker, setShowRepeatDatePicker] = useState(false);
   const [selectedOccurrenceIds, setSelectedOccurrenceIds] = useState<string[]>([]);
   const [message, setMessage] = useState("");
@@ -176,7 +172,7 @@ export default function ActivityDetailPage({
       for (const occurrenceId of targetOccurrenceIds) {
         const data = await apiJson<{ name?: string }>(
           `/api/activities/${occurrenceId}/join`,
-          { method: "POST" },
+          { method: "POST", json: { guestCount } },
         );
         if (!data.name) throw new Error(t("club.detail.errors.joinNotConfirmed"));
         completedRegistrations += 1;
@@ -185,6 +181,7 @@ export default function ActivityDetailPage({
         );
       }
       setSelectedOccurrenceIds([]);
+      setGuestCount(0);
       try {
         await loadActivity();
       } catch (error) {
@@ -197,6 +194,19 @@ export default function ActivityDetailPage({
           ? `${t("club.detail.errors.joinPartialFailed", { count: completedRegistrations })} ${failure}`
           : failure,
       );
+    } finally {
+      setJoinLoading(false);
+    }
+  }
+
+  async function updateGuests(occurrenceId: string, count: number) {
+    setJoinError("");
+    setJoinLoading(true);
+    try {
+      await apiJson(`/api/activities/${occurrenceId}/join`, { method: "PATCH", json: { guestCount: count } });
+      await loadActivity();
+    } catch (error) {
+      setJoinError(errorMessage(error, t("club.detail.join.guestUpdateFailed")));
     } finally {
       setJoinLoading(false);
     }
@@ -475,8 +485,8 @@ export default function ActivityDetailPage({
   );
   const totalRegistrations = activity
     ? activity.recurrenceSeriesId
-      ? recurringOccurrences[0]?.participants.length ?? 0
-      : activity.participants.length
+      ? recurringOccurrences[0] ? activityParticipantCount(recurringOccurrences[0]) : 0
+      : activityParticipantCount(activity)
     : 0;
   const heroDateObj =
     activity && !activity.recurrenceSeriesId && activity.date
@@ -810,7 +820,7 @@ export default function ActivityDetailPage({
                             onChange={setMessage}
                             placeholder={t("club.detail.chat.placeholder")}
                             maxLength={1000}
-                            rows={2}
+                            rows={1}
                             multiline
                             autoResize
                             onKeyDown={submitChatOnEnter}
@@ -863,12 +873,8 @@ export default function ActivityDetailPage({
                               const selected = selectedOccurrenceIds.includes(
                                 occurrence.id,
                               );
-                              const registered = Boolean(
-                                user &&
-                                  occurrence.participants.some((participant) =>
-                                    isOwnParticipant(user.displayName, participant),
-                                  ),
-                              );
+                              const own = ownActivityParticipant(occurrence, user);
+                              const registered = Boolean(own);
                               return (
                                 <div
                                   className={`repeat-date-option ${selected ? "selected" : ""}`}
@@ -888,7 +894,7 @@ export default function ActivityDetailPage({
                                     </strong>
                                     <span>
                                       {occurrence.participants.length
-                                        ? t("club.detail.join.registeredCount", { count: occurrence.participants.length })
+                                        ? t("club.detail.join.registeredCount", { count: activityParticipantCount(occurrence) })
                                         : t("club.detail.join.noRegistered")}
                                     </span>
                                   </div>
@@ -921,6 +927,9 @@ export default function ActivityDetailPage({
                                         : t("club.detail.join.chooseDay")}
                                     </button>
                                   )}
+                                  {own && (own.userId ? (
+                                    <ActivityGuests value={own.guestCount} disabled={joinLoading} onChange={(count) => void updateGuests(occurrence.id, count)} />
+                                  ) : <p className="activity-guests-legacy">{t("club.detail.join.legacyGuests")}</p>)}
                                 </div>
                               );
                             })
@@ -937,6 +946,7 @@ export default function ActivityDetailPage({
                             <span className="activity-join-account">
                               {t("club.detail.join.asAccount", { name: user.displayName })}
                             </span>
+                            <ActivityGuests value={guestCount} disabled={joinLoading} onChange={setGuestCount} />
                             <button
                               className="button-primary event-join-full"
                               type="submit"
@@ -958,9 +968,11 @@ export default function ActivityDetailPage({
                       <span className="activity-join-account">
                         {t("club.detail.join.asAccount", { name: user?.displayName ?? "" })}
                       </span>
-                      {activity.participants.some((participant) =>
-                        isOwnParticipant(user.displayName, participant),
-                      ) ? (
+                      {ownActivityParticipant(activity, user) ? (
+                        <>
+                        {ownActivityParticipant(activity, user)?.userId ? (
+                          <ActivityGuests value={ownActivityParticipant(activity, user)?.guestCount ?? 0} disabled={joinLoading} onChange={(count) => void updateGuests(activity.id, count)} />
+                        ) : <p className="activity-guests-legacy">{t("club.detail.join.legacyGuests")}</p>}
                         <button
                           className="button-secondary event-join-full"
                           type="button"
@@ -971,10 +983,14 @@ export default function ActivityDetailPage({
                             ? t("club.detail.join.registering")
                             : t("club.detail.join.cancelRegistration")}
                         </button>
+                        </>
                       ) : (
+                        <>
+                        <ActivityGuests value={guestCount} disabled={joinLoading} onChange={setGuestCount} />
                         <button className="button-primary event-join-full" type="submit" disabled={joinLoading}>
                           {joinLoading ? t("club.detail.join.registering") : t("club.detail.join.join")}
                         </button>
+                        </>
                       )}
                       {joinError && <p className="modal-error" role="alert">{joinError}</p>}
                     </form>
@@ -992,7 +1008,7 @@ export default function ActivityDetailPage({
                       <strong className="social-member-count">
                         {activity.recurrenceSeriesId
                           ? occurrencesWithParticipants.length
-                          : activity.participants.length}
+                          : activityParticipantCount(activity)}
                       </strong>
                     </div>
                     {activity.recurrenceSeriesId ? (
@@ -1022,7 +1038,7 @@ export default function ActivityDetailPage({
                                   <span className="repeat-participant-count">
                                     <Users size={13} aria-hidden="true" />
                                     {t("club.detail.join.registeredCount", {
-                                      count: occurrence.participants.length,
+                                      count: activityParticipantCount(occurrence),
                                     })}
                                   </span>
                                 </div>
@@ -1030,7 +1046,7 @@ export default function ActivityDetailPage({
                                   {occurrence.participants.map((participant) => (
                                     <div
                                       className={`repeat-participant-person${
-                                        user && isOwnParticipant(user.displayName, participant)
+                                        user && ownActivityParticipant(occurrence, user)?.name === participant
                                           ? " is-own"
                                           : ""
                                       }`}
@@ -1039,8 +1055,8 @@ export default function ActivityDetailPage({
                                       <span className="repeat-participant-avatar" aria-hidden="true">
                                         {participant.charAt(0).toLocaleUpperCase(intlLocale)}
                                       </span>
-                                      <span className="repeat-participant-name">{participant}</span>
-                                      {user && isOwnParticipant(user.displayName, participant) && (
+                                      <span className="repeat-participant-name">{participant}{(occurrence.participantDetails?.find((item) => item.name === participant)?.guestCount ?? 0) > 0 && ` +${occurrence.participantDetails?.find((item) => item.name === participant)?.guestCount}`}</span>
+                                      {user && ownActivityParticipant(occurrence, user)?.name === participant && (
                                         <button
                                           className="remove-member-button is-cancel"
                                           type="button"
@@ -1073,7 +1089,7 @@ export default function ActivityDetailPage({
                         {activity.participants.map((participant, index) => (
                           <li
                             className={
-                              user && isOwnParticipant(user.displayName, participant)
+                              user && ownActivityParticipant(activity, user)?.name === participant
                                 ? "is-own"
                                 : undefined
                             }
@@ -1082,8 +1098,8 @@ export default function ActivityDetailPage({
                             <span className={`member-avatar member-avatar-${index % 4}`}>
                               {participant.charAt(0).toLocaleUpperCase(intlLocale)}
                             </span>
-                            <span>{participant}</span>
-                            {user && isOwnParticipant(user.displayName, participant) && <button
+                            <span>{participant}{(activity.participantDetails?.find((item) => item.name === participant)?.guestCount ?? 0) > 0 && ` +${activity.participantDetails?.find((item) => item.name === participant)?.guestCount}`}</span>
+                            {user && ownActivityParticipant(activity, user)?.name === participant && <button
                               className="remove-member-button is-cancel"
                               type="button"
                               aria-label={t("club.detail.sidebar.removeFromActivity", { name: participant })}

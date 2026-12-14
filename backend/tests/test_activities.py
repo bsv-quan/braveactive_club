@@ -7,7 +7,7 @@ from sqlalchemy import select
 from tests.conftest import register
 from app.core.security import hash_password
 from app.db.session import SessionFactory
-from app.models import Activity, ActivityComment, User
+from app.models import Activity, ActivityComment, ActivityParticipant, User
 from app.services import activities as activities_service
 from app.services import activity_location_migration
 
@@ -118,6 +118,72 @@ async def test_activity_lifecycle_and_duplicate(client):
     left = await client.request("DELETE", f"/api/activities/{activity_id}/join", json={"name": "Bình"}, headers=csrf)
     assert left.status_code == 200 and left.json()["name"] == "Alice"
     assert (await client.delete(f"/api/activities/{activity_id}", headers=csrf)).json()["deletedOccurrences"] == 1
+
+
+async def test_guests_are_counted_per_registration_and_only_owner_can_edit(client):
+    admin_csrf = await login_as_admin(client)
+    created = await client.post("/api/activities", json=ACTIVITY, headers=admin_csrf)
+    activity_id = created.json()["activity"]["id"]
+    endpoint = f"/api/activities/{activity_id}/join"
+    owner_csrf = await register(client, name="Member")
+    owner_session = client.cookies.get("ba_session")
+    for invalid in (-1, 6, 1.5, True):
+        assert (await client.post(endpoint, json={"guestCount": invalid}, headers=owner_csrf)).status_code == 400
+    assert (await client.post(endpoint, json={"guestCount": 2}, headers=owner_csrf)).status_code == 201
+    detail = (await client.get(f"/api/activities/{activity_id}")).json()["activity"]
+    assert detail["participants"] == ["Member"]
+    assert detail["participantDetails"][0]["guestCount"] == 2
+    assert detail["participantDetails"][0]["userId"] is not None
+    other_csrf = await register(client, email="other@bravesoft.com.vn", name="Member")
+    assert (await client.patch(endpoint, json={"guestCount": 4}, headers=other_csrf)).status_code == 404
+    assert (await client.delete(endpoint, headers=other_csrf)).status_code == 404
+    client.cookies.set("ba_session", owner_session)
+    assert (await client.patch(endpoint, json={"guestCount": 5}, headers=owner_csrf)).status_code == 200
+    assert (await client.patch(endpoint, json={"guestCount": 6}, headers=owner_csrf)).status_code == 400
+    assert (await client.get(f"/api/activities/{activity_id}")).json()["activity"]["participantDetails"][0]["guestCount"] == 5
+    assert (await client.delete(endpoint, headers=owner_csrf)).status_code == 200
+    assert (await client.get(f"/api/activities/{activity_id}")).json()["activity"]["participantDetails"] == []
+
+
+async def test_legacy_registration_must_rejoin_before_adding_guests(client):
+    admin_csrf = await login_as_admin(client)
+    created = await client.post("/api/activities", json=ACTIVITY, headers=admin_csrf)
+    activity_id = created.json()["activity"]["id"]
+    async with SessionFactory() as db:
+        db.add(ActivityParticipant(activity_id=uuid.UUID(activity_id), name_key="member", name="Member"))
+        await db.commit()
+    csrf = await register(client, name="Member")
+    endpoint = f"/api/activities/{activity_id}/join"
+    assert (await client.patch(endpoint, json={"guestCount": 1}, headers=csrf)).status_code == 404
+    assert (await client.delete(endpoint, headers=csrf)).status_code == 200
+    assert (await client.post(endpoint, json={"guestCount": 1}, headers=csrf)).status_code == 201
+    assert (await client.patch(endpoint, json={"guestCount": 2}, headers=csrf)).status_code == 200
+
+
+async def test_guest_counts_are_independent_for_recurring_occurrences(client):
+    csrf = await login_as_admin(client)
+    created = await client.post(
+        "/api/activities",
+        json={**ACTIVITY, "repeat": {"interval": "weekly", "endType": "count", "count": 2}},
+        headers=csrf,
+    )
+    assert created.status_code == 201
+    activity_id = created.json()["activity"]["id"]
+    occurrences = (await client.get(f"/api/activities/{activity_id}")).json()["occurrences"]
+    assert len(occurrences) == 2
+    first, second = [f"/api/activities/{item['id']}/join" for item in occurrences]
+    assert (await client.post(first, json={"guestCount": 1}, headers=csrf)).status_code == 201
+    assert (await client.post(second, json={"guestCount": 3}, headers=csrf)).status_code == 201
+    assert (await client.patch(first, json={"guestCount": 5}, headers=csrf)).status_code == 200
+    counts = [
+        item["participantDetails"][0]["guestCount"]
+        for item in (await client.get(f"/api/activities/{activity_id}")).json()["occurrences"]
+    ]
+    assert counts == [5, 3]
+    assert (await client.delete(first, headers=csrf)).status_code == 200
+    remaining = (await client.get(f"/api/activities/{activity_id}")).json()["occurrences"]
+    assert remaining[0]["participantDetails"] == []
+    assert remaining[1]["participantDetails"][0]["guestCount"] == 3
 
 
 async def test_activity_comment_edit_delete_requires_verified_owner(client):

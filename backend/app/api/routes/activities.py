@@ -13,6 +13,8 @@ from app.schemas.club import (
     ActivityCreated,
     ActivityDetail,
     ActivityEdit,
+    ActivityGuestUpdate,
+    ActivityJoin,
     ActivityList,
     AttendanceReminderInput,
     AttendanceReminderOut,
@@ -125,9 +127,15 @@ async def delete_activity(activity_id: uuid.UUID, db: DbSession, user: CurrentUs
 
 
 @router.post("/{activity_id}/join", status_code=201, dependencies=[activity_write_limit])
-async def join(activity_id: uuid.UUID, db: DbSession, user: CurrentUser):
+async def join(activity_id: uuid.UUID, db: DbSession, user: CurrentUser, body: ActivityJoin | None = None):
     """Register the signed-in account using its profile display name."""
-    return {"name": await service.join_activity(db, activity_id, user)}
+    return {"name": await service.join_activity(db, activity_id, user, body.guest_count if body else 0)}
+
+
+@router.patch("/{activity_id}/join", dependencies=[activity_write_limit])
+async def update_guests(activity_id: uuid.UUID, body: ActivityGuestUpdate, db: DbSession, user: CurrentUser):
+    await service.update_activity_guests(db, activity_id, user, body.guest_count)
+    return {"guestCount": body.guest_count}
 
 
 @router.delete("/{activity_id}/join", dependencies=[activity_write_limit])

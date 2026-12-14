@@ -19,6 +19,12 @@ class ActivityCommentOut(CamelModel):
     created_at: datetime
 
 
+class ActivityParticipantOut(CamelModel):
+    name: str
+    user_id: uuid.UUID | None
+    guest_count: int
+
+
 class ActivityOut(CamelModel):
     id: uuid.UUID
     approved: bool = True
@@ -35,6 +41,7 @@ class ActivityOut(CamelModel):
     created_at: datetime
     creator: str
     participants: list[str]
+    participant_details: list[ActivityParticipantOut]
     comments: list[ActivityCommentOut]
 
 
@@ -78,6 +85,14 @@ class ActivityEdit(CamelModel):
     description: str
     date: str
     day: str
+
+
+class ActivityJoin(CamelModel):
+    guest_count: int = Field(default=0, ge=0, le=5, strict=True)
+
+
+class ActivityGuestUpdate(CamelModel):
+    guest_count: int = Field(ge=0, le=5, strict=True)
 
 
 class SlackScheduleInput(CamelModel):

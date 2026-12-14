@@ -1,5 +1,6 @@
 import asyncio
 import json
+import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -220,6 +221,32 @@ async def test_attendance_reminder_sends_prompt_then_checks_minimum(client, monk
         assert below_minimum.attendance_followup_checked_at == now + timedelta(hours=1)
         assert met_minimum.attendance_followup_checked_at == now + timedelta(hours=1)
         assert below_minimum.approved and met_minimum.approved
+
+
+async def test_attendance_reminder_counts_accompanying_guests(client, monkeypatch):
+    csrf = await login_as_admin(client)
+    created = await client.post("/api/activities", json=ACTIVITY, headers=csrf)
+    activity_id = uuid.UUID(created.json()["activity"]["id"])
+    now = datetime(2026, 1, 1, 2, 0, tzinfo=timezone.utc)
+    async with SessionFactory() as db:
+        activity = await db.get(Activity, activity_id)
+        activity.day = date(2026, 1, 2)
+        activity.date = datetime(2026, 1, 2, 13, tzinfo=timezone.utc)
+        activity.attendance_reminder_time = time(9)
+        activity.attendance_minimum_participants = 3
+        activity.attendance_reminder_sent_at = now - timedelta(hours=1)
+        db.add(ActivityParticipant(activity_id=activity_id, name_key="one", name="One", guest_count=2))
+        await db.commit()
+    async with SessionFactory() as db:
+        activity = await db.get(Activity, activity_id)
+        _, _, attachments = await slack.build_activity_slack_payload(db, activity, "Tham gia nhé", now)
+        assert "*3 người*" in json.dumps(attachments, ensure_ascii=False)
+    monkeypatch.setattr(get_settings(), "slack_webhook_url", "")
+    assert await slack.run_due_attendance_reminders(now) == 1
+    async with SessionFactory() as db:
+        activity = await db.get(Activity, activity_id)
+        assert activity.attendance_followup_checked_at == now
+        assert activity.attendance_followup_retry_at is None
 
 
 def test_next_slot_respects_vietnam_time_and_month_end():

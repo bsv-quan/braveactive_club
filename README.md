@@ -26,6 +26,8 @@ The authenticated `PATCH /api/activities/{id}` endpoint currently supports editi
 
 The detail page exposes settings to the creator and administrators, with editing for approved non-repeating scheduled activities and deletion (including whole-series deletion). Editing a repeating activity or a legacy schedule is not supported yet and the settings dialog states this explicitly. The endpoint permits further edits while an edit is awaiting approval but the public detail page is unavailable during moderation. Activities awaiting their initial approval cannot be edited. Migration `0021_activity_edit_pending` adds the persisted moderation marker.
 
+Signed-in members can register up to five accompanying guests without accounts, and change the number after signing up. Guests count towards attendance totals and reminders. Each occurrence of a repeating activity has its own guest count; cancelling a registration removes its guests. Older registrations were recorded by name only, so members must cancel and sign up again before adding guests. Migration `0034_activity_guests` records the account for new registrations and keeps existing registrations intact.
+
 Signed-in members can edit or delete their own activity chat messages. Migration `0032_activity_comment_author_id` records the account ID for new messages; older messages have no verified account ID and remain read-only rather than assigning ownership by display name. Administrators can permanently delete all comments for an activity from the activity management list. Sending is locked while a request is pending.
 
 ## Activity Slack notifications
