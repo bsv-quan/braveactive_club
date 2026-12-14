@@ -5,10 +5,12 @@ import { Lottie } from "lottie-react";
 import { ArrowLeft, CircleAlert, Flag, Gamepad2, LoaderCircle, RotateCcw, X } from "lucide-react";
 import gameOverAnimation from "@/components/games/animations/game-over.json";
 import trophyAnimation from "@/components/games/animations/trophy.json";
+import { useAuth } from "@/components/auth/auth-provider";
 import { GameZoneIllustration } from "@/components/games/illustrations/game-zone-illustration";
 import { useDialog } from "@/components/ui/confirm-dialog";
 import { useI18n } from "@/i18n/i18n-provider";
 import { ApiError, errorMessage } from "@/lib/api/client";
+import { roomSessionKey } from "@/lib/games/room-session";
 import {
   communityApi,
   type BoardGameApiType,
@@ -53,6 +55,7 @@ export function BoardGameArena({
   onActiveChange,
 }: BoardGameArenaProps) {
   const { t } = useI18n();
+  const { user, loading: authLoading } = useAuth();
   const { confirm } = useDialog();
   const [game, setGame] = useState<BoardGameResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -94,6 +97,16 @@ export function BoardGameArena({
     onScoreChange(0);
   }, [gameType, onScoreChange]);
 
+  useEffect(() => {
+    if (authLoading || !user) return;
+    try {
+      if (sessionStorage.getItem(roomSessionKey(gameType, user.id))) setPlayMode("online");
+    } catch (error) {
+      console.error("Could not read the saved room", error);
+      setError(t("community.games.rooms.storageError"));
+    }
+  }, [authLoading, user?.id, gameType, t]);
+
   const titleKey = gameType;
   const title = t(`community.games.${titleKey}.title`);
   const lastMoveCoordinates =
@@ -115,8 +128,8 @@ export function BoardGameArena({
   const finished = Boolean(game && game.state.result !== "ongoing");
 
   useEffect(() => {
-    onActiveChange(Boolean(game && !finished));
-  }, [game, finished, onActiveChange]);
+    if (playMode === "bot") onActiveChange(Boolean(game && !finished));
+  }, [game, finished, playMode, onActiveChange]);
 
   const inCheck = Boolean(game && !finished && (gameType === "chess" || gameType === "xiangqi") && game.state.check);
   const checkedKingChar = inCheck && game ? (game.state.turn === game.state.human ? "K" : "k") : null;
@@ -190,7 +203,7 @@ export function BoardGameArena({
   );
 
   useEffect(() => {
-    if (!isMember || gameRef.current) return;
+    if (!isMember || gameRef.current || playMode !== "bot") return;
     let active = true;
     setIsLoading(true);
     void (async () => {
@@ -222,7 +235,7 @@ export function BoardGameArena({
     return () => {
       active = false;
     };
-  }, [gameType, isMember, onDifficultyChange, onScoreChange, resumeError, runBotTurn]);
+  }, [gameType, isMember, playMode, onDifficultyChange, onScoreChange, resumeError, runBotTurn]);
 
   async function startGame() {
     setIsLoading(true);
@@ -452,7 +465,7 @@ export function BoardGameArena({
       {playMode === "online" ? (
         <>
           {error ? <p className="board-rooms-error" role="alert">{error}</p> : null}
-          <BoardRoomsPanel gameType={gameType} onActiveChange={onActiveChange} onRoomChange={setInRoom} onCompleted={onCompleted} />
+          <BoardRoomsPanel key={`${gameType}:${user?.id ?? "guest"}`} gameType={gameType} onActiveChange={onActiveChange} onRoomChange={setInRoom} onCompleted={onCompleted} />
         </>
       ) : (
         <>

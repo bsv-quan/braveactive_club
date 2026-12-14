@@ -9,6 +9,7 @@ import { useI18n } from "@/i18n/i18n-provider";
 import { boardRoomsApi, type BoardRoom, type RoomSummary } from "@/lib/api/board-rooms";
 import { ApiError } from "@/lib/api/client";
 import type { BoardGameApiType } from "@/lib/api/community";
+import { roomSessionKey } from "@/lib/games/room-session";
 import { CaroMark, ChessPiece, describePiece, XiangqiPiece } from "./board-pieces";
 
 const SIDES: Record<BoardGameApiType, [string, string]> = {
@@ -43,8 +44,23 @@ export function BoardRoomsPanel({
   const [selectedCell, setSelectedCell] = useState<[number, number] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [restoreStatus, setRestoreStatus] = useState<"loading" | "failed" | "idle">("loading");
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const completedRef = useRef(false);
   const roomRequestInFlight = useRef(false);
+
+  function rememberRoom(roomId: string | null) {
+    if (!user) return;
+    try {
+      const key = roomSessionKey(gameType, user.id);
+      if (roomId) sessionStorage.setItem(key, roomId);
+      else sessionStorage.removeItem(key);
+    } catch (error) {
+      console.error("Could not update the saved room", error);
+      setError(t("community.games.rooms.storageError"));
+    }
+  }
 
   function applyRoom(next: BoardRoom) {
     setRoom((current) => current && current.id === next.id && next.revision >= current.revision ? next : current);
@@ -63,13 +79,69 @@ export function BoardRoomsPanel({
   }, [refreshRooms]);
 
   useEffect(() => {
+    if (room) return;
+    if (!user) {
+      setRestoreStatus("idle");
+      return;
+    }
+    let roomId: string | null;
+    try {
+      roomId = sessionStorage.getItem(roomSessionKey(gameType, user.id));
+    } catch (error) {
+      console.error("Could not read the saved room", error);
+      setError(t("community.games.rooms.storageError"));
+      setRestoreStatus("idle");
+      return;
+    }
+    if (!roomId) {
+      setRestoreStatus("idle");
+      return;
+    }
+    let cancelled = false;
+    setRestoreStatus("loading");
+    void boardRoomsApi.action(roomId, "heartbeat").then((result) => {
+      if (cancelled) return;
+      if ("left" in result || "closed" in result) {
+        throw new Error("Unexpected room heartbeat response");
+      }
+      setRoom(result);
+      setError("");
+      setRestoreStatus("idle");
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      if (error instanceof ApiError && [401, 403, 404, 422].includes(error.status)) {
+        setError(t("community.games.rooms.disconnected"));
+        rememberRoom(null);
+        setRestoreStatus("idle");
+      } else {
+        console.error("Could not restore the room", error);
+        setRestoreStatus("failed");
+      }
+    });
+    return () => { cancelled = true; };
+  }, [gameType, user?.id, room?.id, restoreAttempt, t]);
+
+  useEffect(() => {
     onActiveChange(Boolean(room?.state && !room.state.terminal));
   }, [room, onActiveChange]);
 
   useEffect(() => {
-    onRoomChange(Boolean(room));
+    onRoomChange(Boolean(room) || restoreStatus !== "idle");
     return () => onRoomChange(false);
-  }, [room?.id, onRoomChange]);
+  }, [room?.id, restoreStatus, onRoomChange]);
+
+  useEffect(() => {
+    if (!room?.turnDeadline || !room.serverTime) {
+      setSecondsLeft(null);
+      return;
+    }
+    const remaining = Date.parse(room.turnDeadline) - Date.parse(room.serverTime);
+    const started = Date.now();
+    const update = () => setSecondsLeft(Math.max(0, Math.ceil((remaining - (Date.now() - started)) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [room?.turnDeadline, room?.serverTime]);
 
   useEffect(() => {
     if (!room?.state || !room.state.terminal) {
@@ -108,6 +180,7 @@ export function BoardRoomsPanel({
           socket?.close();
           setRoom((current) => current?.id === roomId ? null : current);
           setError(t("community.games.rooms.disconnected"));
+          rememberRoom(null);
           onCompleted();
         } else {
           setError(t("community.games.rooms.reconnecting"));
@@ -140,6 +213,7 @@ export function BoardRoomsPanel({
             ended = true;
             setRoom((value) => value?.id === roomId ? null : value);
             setError(t("community.games.rooms.disconnected"));
+            rememberRoom(null);
             onCompleted();
             void refreshRooms();
           }
@@ -185,6 +259,7 @@ export function BoardRoomsPanel({
     try {
       const result = await boardRoomsApi.create(gameType, roomName.trim(), roomPassword);
       setRoom(result.room);
+      rememberRoom(result.room.id);
       setRoomName("");
       setRoomPassword("");
     } catch (err) {
@@ -207,6 +282,7 @@ export function BoardRoomsPanel({
     try {
       const result = await boardRoomsApi.join(joinRoomId, joinPassword);
       setRoom(result.room);
+      rememberRoom(result.room.id);
       setJoinRoomId(null);
       setJoinPassword("");
     } catch (err) {
@@ -227,12 +303,14 @@ export function BoardRoomsPanel({
       const result = await boardRoomsApi.action(room.id, action, payload);
       if ("closed" in result) {
         onCompleted();
-        setRoom(null);
         setError("");
+        rememberRoom(null);
+        setRoom(null);
         await refreshRooms();
       } else if ("left" in result) {
-        setRoom(null);
         setError("");
+        rememberRoom(null);
+        setRoom(null);
         await refreshRooms();
       } else {
         if (result.state?.terminal && !room.state?.terminal && result.players.some((player) => player.id === user?.id)) {
@@ -284,6 +362,19 @@ export function BoardRoomsPanel({
       tone: "danger",
     }))) return;
     await act("surrender");
+  }
+
+  if (restoreStatus !== "idle") {
+    return (
+      <div className="board-rooms-notice" role="status">
+        <p>{t(restoreStatus === "loading" ? "community.games.rooms.restoring" : "community.games.rooms.restoreError")}</p>
+        {restoreStatus === "failed" ? (
+          <button type="button" className="community-quiz-primary" onClick={() => setRestoreAttempt((attempt) => attempt + 1)}>
+            {t("community.games.rooms.retryRestore")}
+          </button>
+        ) : null}
+      </div>
+    );
   }
 
   if (!room) {
@@ -430,12 +521,14 @@ export function BoardRoomsPanel({
               </div>
             ))}
             {room.seats.includes(user?.id ?? "") ? (
-              <button type="button" className="community-quiz-secondary" disabled={active || loading} onClick={() => void act("seat", { seat: seatIndex })}>{t("community.games.rooms.leaveSeat")}</button>
-            ) : null}
-            {room.seats.every(Boolean) && seatIndex >= 0 && !active ? (
-              <button type="button" className="community-quiz-primary" disabled={loading} aria-pressed={ready.includes(user?.id ?? "")} onClick={() => void act("start")}>
-                {ready.includes(user?.id ?? "") ? t("community.games.rooms.cancelReady") : t("community.games.rooms.start")}
-              </button>
+              <div className="board-room-seat-actions">
+                <button type="button" className="community-quiz-secondary" disabled={active || loading} onClick={() => void act("seat", { seat: seatIndex })}>{t("community.games.rooms.leaveSeat")}</button>
+                {room.seats.every(Boolean) && !active ? (
+                  <button type="button" className="community-quiz-primary" disabled={loading} aria-pressed={ready.includes(user?.id ?? "")} onClick={() => void act("start")}>
+                    {ready.includes(user?.id ?? "") ? t("community.games.rooms.cancelReady") : t("community.games.rooms.start")}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
             {room.seats.every(Boolean) && !active ? (
               <p role="status">{t("community.games.rooms.readyCount", { count: ready.length })}</p>
@@ -490,6 +583,14 @@ export function BoardRoomsPanel({
                     ? t("community.games.rooms.currentTurn", { name: turnName })
                     : t("community.games.rooms.waiting")}
               </p>
+              {active && secondsLeft !== null ? (
+                <p className={`board-room-clock${secondsLeft <= 60 ? " is-low" : ""}`}>
+                  {t("community.games.rooms.timeLeft", {
+                    time: `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`,
+                  })}
+                </p>
+              ) : null}
+              {finished && room.endReason === "timeout" ? <p className="board-room-timeout">{t("community.games.rooms.timeout")}</p> : null}
               <div className={`board-game-surface board-game-surface-${gameType}`}>
                 <div
                   className={`board-game-board board-game-${gameType}`}
