@@ -42,6 +42,7 @@ type BoardGameArenaProps = {
   isMember: boolean;
   onCompleted: () => void;
   onActiveChange: (active: boolean) => void;
+  initialOnline?: boolean;
 };
 
 export function BoardGameArena({
@@ -53,6 +54,7 @@ export function BoardGameArena({
   isMember,
   onCompleted,
   onActiveChange,
+  initialOnline = false,
 }: BoardGameArenaProps) {
   const { t } = useI18n();
   const { user, loading: authLoading } = useAuth();
@@ -80,7 +82,7 @@ export function BoardGameArena({
   const [botTurnError, setBotTurnError] = useState(false);
   const [showBoardResultAnimation, setShowBoardResultAnimation] = useState(false);
   const [showCheckBanner, setShowCheckBanner] = useState(false);
-  const [playMode, setPlayMode] = useState<"bot" | "online">("bot");
+  const [playMode, setPlayMode] = useState<"bot" | "online">(initialOnline ? "online" : "bot");
   const [inRoom, setInRoom] = useState(false);
   const onCompletedRef = useRef(onCompleted);
   onCompletedRef.current = onCompleted;
@@ -93,9 +95,9 @@ export function BoardGameArena({
     setBotThinking(false);
     setBotTurnError(false);
     setError("");
-    setPlayMode("bot");
+    setPlayMode(initialOnline ? "online" : "bot");
     onScoreChange(0);
-  }, [gameType, onScoreChange]);
+  }, [gameType, initialOnline, onScoreChange]);
 
   useEffect(() => {
     if (authLoading || !user) return;

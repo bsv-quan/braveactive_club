@@ -7,6 +7,7 @@ import {
   CircleHelp,
   Crown,
   Flame,
+  Radio,
   Map as MapIcon,
   Sparkles,
   Trophy,
@@ -23,6 +24,8 @@ import { AppShell } from "@/components/layout/app-shell";
 import { useDialog } from "@/components/ui/confirm-dialog";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { useI18n } from "@/i18n/i18n-provider";
+import { boardRoomsApi, type ActiveRoomSummary } from "@/lib/api/board-rooms";
+import { useFeedEvents } from "@/lib/use-feed-events";
 import {
   communityApi,
   type BoardGameApiType,
@@ -39,6 +42,7 @@ import {
 } from "@/lib/games/guest-progress";
 import {
   ARCADE_GAMES,
+  getArcadeGameByApiType,
   getArcadeGameBySlug,
   isArcadeGameSlug,
   type ArcadeGameSlug,
@@ -62,6 +66,10 @@ export function ArcadeHub({ initialGame = null, initialMode = "lobby" }: ArcadeH
   const [difficulty, setDifficulty] = useState<GameDifficulty>("medium");
   const [roundScore, setRoundScore] = useState(0);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [openOnline, setOpenOnline] = useState(false);
+  const [activeRooms, setActiveRooms] = useState<ActiveRoomSummary[] | null>(null);
+  const [activeRoomsError, setActiveRoomsError] = useState(false);
+  const activeRoomsRequest = useRef(0);
 
   const [status, setStatus] = useState<GameStatus | null>(null);
   const [statusError, setStatusError] = useState(false);
@@ -163,6 +171,35 @@ export function ArcadeHub({ initialGame = null, initialMode = "lobby" }: ArcadeH
     }
   }, [user, refreshMemberData, refreshToken]);
 
+  const refreshActiveRooms = useCallback(async () => {
+    if (!user || mode !== "lobby") return;
+    const request = ++activeRoomsRequest.current;
+    try {
+      const result = await boardRoomsApi.active();
+      if (request === activeRoomsRequest.current) {
+        setActiveRooms(result.rooms);
+        setActiveRoomsError(false);
+      }
+    } catch (error) {
+      console.error("Could not load active rooms", error);
+      if (request === activeRoomsRequest.current) setActiveRoomsError(true);
+    }
+  }, [mode, user?.id]);
+
+  useEffect(() => {
+    if (!user || mode !== "lobby") return;
+    void refreshActiveRooms();
+    const timer = window.setInterval(() => void refreshActiveRooms(), 30000);
+    return () => {
+      activeRoomsRequest.current += 1;
+      window.clearInterval(timer);
+    };
+  }, [mode, user?.id, refreshActiveRooms]);
+
+  useFeedEvents((event) => {
+    if (event.type === "room.activity") void refreshActiveRooms();
+  }, refreshActiveRooms, Boolean(user && mode === "lobby"));
+
   // Fetch Weekly All-Games Top preview for the Lobby
   useEffect(() => {
     let active = true;
@@ -239,10 +276,11 @@ export function ArcadeHub({ initialGame = null, initialMode = "lobby" }: ArcadeH
   );
 
   const openZone = useCallback(
-    (slug: ArcadeGameSlug) => {
+    (slug: ArcadeGameSlug, online = false) => {
       if (mode === "play" && slug === activeSlug) return;
       void guardActiveRoundTransition(() => {
         setActiveSlug(slug);
+        setOpenOnline(online);
         setRoundScore(0);
         setMode("play");
         syncBrowserUrl("play", slug);
@@ -438,6 +476,39 @@ export function ArcadeHub({ initialGame = null, initialMode = "lobby" }: ArcadeH
             aria-labelledby="arcade-tab-lobby"
             className="arcade-lobby-panel"
           >
+            {user ? (
+              <section className="arcade-live-rooms" aria-labelledby="arcade-live-rooms-title">
+                <div className="arcade-live-rooms-heading">
+                  <h2 id="arcade-live-rooms-title"><Radio size={18} aria-hidden="true" /> {t("community.games.rooms.liveTitle")}</h2>
+                  <button type="button" className="arcade-link-btn" onClick={() => void refreshActiveRooms()}>{t("community.games.rooms.refresh")}</button>
+                </div>
+                {activeRoomsError ? (
+                  <p role="alert">{t("community.games.rooms.liveError")}</p>
+                ) : activeRooms === null ? (
+                  <p>{t("community.games.rooms.liveLoading")}</p>
+                ) : activeRooms.length === 0 ? (
+                  <p>{t("community.games.rooms.liveEmpty")}</p>
+                ) : (
+                  <div className="arcade-live-room-list">
+                    {activeRooms.map((room) => {
+                      const zone = getArcadeGameByApiType(room.gameType);
+                      if (!zone) return null;
+                      return (
+                        <article key={room.id}>
+                          <div>
+                            <span className="arcade-live-badge">{t("community.games.rooms.liveBadge")}</span>
+                            <strong>{room.name}</strong>
+                            <span>{t(`community.games.${zone.i18nKey}.title`)} · {room.players.map((player) => player.name).join(" vs ")}</span>
+                            <small>{t("community.games.rooms.membersCount", { count: room.memberCount })}</small>
+                          </div>
+                          <button type="button" className="arcade-zone-cta-btn" onClick={() => openZone(zone.slug, true)}>{t("community.games.rooms.viewRooms")} <ArrowRight size={14} aria-hidden="true" /></button>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : null}
             {/* Flagship Featured Zone 01 (Dev vs AI) */}
             <article className={`arcade-featured-zone tone-${featuredZone.tone}`}>
               <div
@@ -643,6 +714,7 @@ export function ArcadeHub({ initialGame = null, initialMode = "lobby" }: ArcadeH
                       isMember={Boolean(user)}
                       onCompleted={handleRoundCompleted}
                       onActiveChange={setGameInProgress}
+                      initialOnline={openOnline}
                     />
                   )}
                 </section>

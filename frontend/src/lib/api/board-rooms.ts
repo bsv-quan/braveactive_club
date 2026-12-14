@@ -17,13 +17,19 @@ export type BoardRoom = {
   vote: { creatorId: string; targetId: string; votes: Record<string, boolean>; expiresAt: string } | null;
   revision: number;
   turnDeadline: string | null;
+  matchStartedAt: string | null;
+  matchEndedAt: string | null;
   endReason: "timeout" | null;
   serverTime: string;
 };
 export type RoomSummary = { id: string; name: string; memberCount: number };
+export type ActiveRoomSummary = RoomSummary & { gameType: BoardGameApiType; players: RoomMember[] };
 export type RoomAction = "heartbeat" | "close" | "leave" | "seat" | "start" | "move" | "surrender" | "chat" | "start_vote" | "vote";
 
 export const boardRoomsApi = {
+  active: () => apiJson<{ rooms: ActiveRoomSummary[] }>("/api/games/rooms/active", {
+    signal: AbortSignal.timeout(10000), cache: "no-store",
+  }),
   list: (gameType: BoardGameApiType) =>
     apiJson<{ rooms: RoomSummary[] }>(`/api/games/rooms?game_type=${encodeURIComponent(gameType)}`, {
       signal: AbortSignal.timeout(10000), cache: "no-store",
