@@ -16,7 +16,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { ClubActivity } from "@/lib/activities";
-import { activityDay, selectUpcomingActivities, upcomingDayOffset } from "@/lib/activities";
+import { activityDay, activityParticipantCount, selectUpcomingActivities, upcomingDayOffset } from "@/lib/activities";
 import { apiJson } from "@/lib/api/client";
 import { useI18n } from "@/i18n/i18n-provider";
 import { categoryLabel, dateKey, weekdayShortKeys } from "@/lib/club-ui";
@@ -143,7 +143,7 @@ export function CommunitySideRail({
               const timeLabel = activity.date?.includes("T")
                 ? weekdayTimeFormatter.format(new Date(activity.date))
                 : weekdayOnlyFormatter.format(dayDate);
-              const participantCount = activity.participants?.length ?? 0;
+              const participantCount = activityParticipantCount(activity);
               const offset = upcomingDayOffset(day);
               const urgencyLabel =
                 offset === 0

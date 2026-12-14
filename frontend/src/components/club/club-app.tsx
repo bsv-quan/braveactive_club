@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ClubActivity } from "@/lib/activities";
-import { activityDetailId } from "@/lib/activities";
+import { activityDetailId, activityParticipantCount } from "@/lib/activities";
 import { ActivityCalendarSection } from "@/components/club/activity-calendar";
 import { AnnouncementFeedSection } from "@/components/club/activity-feed-sections";
 import { HomeNewsSection } from "@/components/club/home-news";
@@ -203,7 +203,7 @@ export default function ClubApp({ initialView }: { initialView: View }) {
     setSelectedDate(dateKey(today));
     setDateFilterActive(false);
   }, []);
-  const handleActivityJoined = useCallback((activityId: string, name: string) => {
+  const handleActivityJoined = useCallback((activityId: string, name: string, guestCount: number) => {
     const normalize = (value: string) => value.normalize("NFC").toLocaleLowerCase("vi");
     setActivities((current) =>
       current.map((activity) =>
@@ -211,11 +211,15 @@ export default function ClubApp({ initialView }: { initialView: View }) {
         !activity.participants.some(
           (participant) => normalize(participant) === normalize(name),
         )
-          ? { ...activity, participants: [...activity.participants, name] }
+          ? {
+              ...activity,
+              participants: [...activity.participants, name],
+              participantDetails: [...(activity.participantDetails ?? []), { name, userId: user?.id ?? null, guestCount }],
+            }
           : activity,
       ),
     );
-  }, []);
+  }, [user?.id]);
   const handleEditAnnouncement = useCallback((announcement: ClubAnnouncement) => {
     setAnnouncementActionError("");
     setEditingAnnouncement(announcement);
@@ -483,7 +487,7 @@ export default function ClubApp({ initialView }: { initialView: View }) {
                         </span>
                         <strong>{activity.title}</strong>
                         <span className="card-description">
-                          {t("club.home.participants", { count: activity.participants.length })}
+                          {t("club.home.participants", { count: activityParticipantCount(activity) })}
                         </span>
                         {activity.repeat && (
                           <span className="card-repeat-label">

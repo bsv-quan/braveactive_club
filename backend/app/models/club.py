@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -71,10 +72,16 @@ class Activity(Base):
 
 class ActivityParticipant(Base):
     __tablename__ = "activity_participants"
+    __table_args__ = (
+        CheckConstraint("guest_count >= 0 AND guest_count <= 5", name="ck_activity_participants_guest_count"),
+        Index("uq_activity_participants_activity_user", "activity_id", "user_id", unique=True),
+    )
 
     activity_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("activities.id", ondelete="CASCADE"), primary_key=True)
     name_key: Mapped[str] = mapped_column(String(160), primary_key=True)
     name: Mapped[str] = mapped_column(String(40))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    guest_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
