@@ -6,7 +6,8 @@ import asyncio
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, cast, func, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -385,6 +386,22 @@ async def _record_attendance(db: AsyncSession, user_id: uuid.UUID) -> None:
     await _lock_user(db, user_id)
     activity = await _get_or_create_daily_activity(db, user_id, _vietnam_today())
     activity.attended = True
+
+
+async def record_pvp_result(
+    db: AsyncSession, game_type: str, state: dict, players: list[dict], sides: tuple[str, str]
+) -> None:
+    now = datetime.now(timezone.utc)
+    for index in sorted(range(2), key=lambda item: players[item]["id"]):
+        user_id = uuid.UUID(players[index]["id"])
+        if await db.get(User, user_id) is None:
+            continue
+        score = 50 if state["result"] == "draw" else 100 if state["winner"] == sides[index] else 0
+        game_round = _new_round(user_id, game_type, {**state, "mode": "pvp"})
+        game_round.score = score
+        game_round.completed_at = now
+        db.add(game_round)
+        await _record_attendance(db, user_id)
 
 
 async def submit_word_search_guess(
@@ -999,7 +1016,13 @@ async def get_game_achievements(
         select(
             GameRound.game_type,
             func.count(GameRound.id).label("rounds_played"),
-            func.coalesce(func.sum(case((GameRound.score > 0, 1), else_=0)), 0).label("wins"),
+            func.coalesce(func.sum(case((
+                (GameRound.score > 0) & ~func.coalesce(
+                    (cast(GameRound.state, JSONB)["mode"].astext == "pvp")
+                    & (cast(GameRound.state, JSONB)["result"].astext == "draw"),
+                    False,
+                ), 1,
+            ), else_=0)), 0).label("wins"),
             func.coalesce(func.sum(GameRound.score), 0).label("total_score"),
             func.coalesce(func.max(GameRound.score), 0).label("best_score"),
         )

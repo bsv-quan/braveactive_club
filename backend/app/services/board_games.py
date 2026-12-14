@@ -2433,9 +2433,15 @@ def apply_player_move(game_type,state,move):
     Moves must be canonical as described in the module docstring.
     """
     _validate_game_type(game_type);_validate_state(game_type,state)
-    out=_clone(state);out=_dot_to_none(out)
-    if out.get("turn")!=out.get("human"):
+    if state.get("turn") != state.get("human"):
         raise ValueError("not the human player's turn")
+    return apply_room_move(game_type, state, move)
+
+
+def apply_room_move(game_type, state, move):
+    """Apply one legal move for the current side in a server-owned room."""
+    _validate_game_type(game_type);_validate_state(game_type,state)
+    out=_clone(state);out=_dot_to_none(out)
     if game_type=="chess":
         if not isinstance(move,dict):raise ValueError("move must be an object")
         _chess_make_move(out,move,True)
@@ -2451,6 +2457,24 @@ def apply_player_move(game_type,state,move):
     else:
         _go_play_legal(out,move)
     return _none_to_dot(out)
+
+
+def forfeit_room_game(game_type, state, side):
+    """Finish a room game with the opponent of the surrendering side as winner."""
+    _validate_game_type(game_type)
+    _validate_state(game_type, state)
+    sides = {
+        "chess": ("white", "black"),
+        "xiangqi": ("red", "black"),
+        "go": ("black", "white"),
+        "caro": ("x", "o"),
+    }[game_type]
+    if side not in sides:
+        raise ValueError("invalid surrendering side")
+    winner = sides[1] if side == sides[0] else sides[0]
+    out = _clone(state)
+    out.update(result=f"{winner}_win", winner=winner, terminal=True, forfeit=True)
+    return out
 
 
 def forfeit_game(game_type, state):

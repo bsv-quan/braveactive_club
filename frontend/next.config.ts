@@ -3,7 +3,12 @@ import type { NextConfig } from "next";
 const isDev = process.env.NODE_ENV !== "production";
 const backendUrl = (process.env.BACKEND_URL ?? "http://localhost:8000").replace(/\/$/, "");
 const wsUrl = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws/feed";
-const wsOrigin = new URL(wsUrl).origin;
+const wsTarget = new URL(wsUrl);
+const wsOrigins = [wsTarget.origin];
+if (wsTarget.hostname === "localhost" || wsTarget.hostname === "127.0.0.1") {
+  wsTarget.hostname = wsTarget.hostname === "localhost" ? "127.0.0.1" : "localhost";
+  wsOrigins.push(wsTarget.origin);
+}
 
 // Content Security Policy. Inline scripts are required by Next.js runtime bootstrapping.
 const contentSecurityPolicy = [
@@ -13,7 +18,7 @@ const contentSecurityPolicy = [
   "font-src 'self' https://fonts.gstatic.com data:",
   // Link-preview thumbnails come from arbitrary https sites.
   "img-src 'self' data: blob: https:",
-  `connect-src 'self' ${wsOrigin}${isDev ? " ws://localhost:3000" : ""}`,
+  `connect-src 'self' ${wsOrigins.join(" ")}${isDev ? " ws://localhost:3000" : ""}`,
   "frame-src 'self' https://maps.google.com https://www.google.com",
   "object-src 'none'",
   "base-uri 'self'",

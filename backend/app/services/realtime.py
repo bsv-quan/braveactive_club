@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 from typing import Any
+from weakref import WeakValueDictionary
 
 from fastapi import WebSocket
 
@@ -54,6 +55,7 @@ class ConnectionManager:
             with contextlib.suppress(Exception):
                 await websocket.close(code=1008)
             await self.disconnect(websocket)
+        await room_manager.invalidate_session(session_hash)
 
     async def send_to_user(self, user_id: str, event: dict[str, Any]) -> None:
         """Deliver a private event to every connected session for one user."""
@@ -88,6 +90,64 @@ class ConnectionManager:
 
 
 manager = ConnectionManager()
+
+
+class RoomConnectionManager:
+    def __init__(self) -> None:
+        self._connections: dict[WebSocket, tuple[str, str, str]] = {}
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    def lock(self, room_id: str) -> asyncio.Lock:
+        lock = self._locks.get(room_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[room_id] = lock
+        return lock
+
+    async def connect(self, websocket: WebSocket, room_id: str, user_id: str, session_hash: str) -> bool:
+        if len(self._connections) >= MAX_CONNECTIONS:
+            await websocket.close(code=1013)
+            return False
+        await websocket.accept()
+        self._connections[websocket] = (room_id, user_id, session_hash)
+        return True
+
+    def disconnect(self, websocket: WebSocket) -> None:
+        self._connections.pop(websocket, None)
+
+    async def _close(self, websocket: WebSocket, code: int = 1000) -> None:
+        self.disconnect(websocket)
+        with contextlib.suppress(Exception):
+            await websocket.close(code=code)
+
+    async def invalidate_session(self, session_hash: str) -> None:
+        sockets = [ws for ws, (_, _, value) in self._connections.items() if value == session_hash]
+        await asyncio.gather(*(self._close(ws, 1008) for ws in sockets))
+
+    async def publish_room(self, room: dict[str, Any]) -> None:
+        members = {member["id"] for member in room["members"]}
+        sockets = [(ws, user_id) for ws, (room_id, user_id, _) in self._connections.items() if room_id == room["id"]]
+        for websocket, user_id in sockets:
+            if user_id not in members:
+                await ConnectionManager._send(websocket, {"type": "room.removed"})
+                await self._close(websocket, 1008)
+        recipients = [ws for ws, user_id in sockets if user_id in members]
+        results = await asyncio.gather(
+            *(ConnectionManager._send(ws, {"type": "room.updated", "room": room}) for ws in recipients),
+            return_exceptions=True,
+        )
+        for websocket, result in zip(recipients, results):
+            if result is not True:
+                logger.warning("Failed to deliver room update")
+                await self._close(websocket)
+
+    async def close_room(self, room_id: str) -> None:
+        sockets = [ws for ws, (connected_room, _, _) in self._connections.items() if connected_room == room_id]
+        await asyncio.gather(*(ConnectionManager._send(ws, {"type": "room.closed"}) for ws in sockets))
+        await asyncio.gather(*(self._close(ws) for ws in sockets))
+
+
+room_manager = RoomConnectionManager()
 
 
 async def publish(event_type: str, **payload: Any) -> None:

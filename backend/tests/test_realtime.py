@@ -1,9 +1,10 @@
-from app.services.realtime import ConnectionManager
+from app.services.realtime import ConnectionManager, room_manager
 
 
 class FakeWebSocket:
     def __init__(self):
         self.events = []
+        self.closed = None
 
     async def accept(self):
         pass
@@ -11,8 +12,8 @@ class FakeWebSocket:
     async def send_json(self, event):
         self.events.append(event)
 
-    async def close(self):
-        pass
+    async def close(self, code=1000):
+        self.closed = code
 
 
 async def test_presence_tracks_multiple_tabs_and_emits_only_first_and_last_transition():
@@ -56,3 +57,16 @@ async def test_private_events_are_sent_only_to_target_user():
 
     await manager.disconnect(first_user)
     await manager.disconnect(other_user)
+
+
+async def test_session_revocation_closes_room_sockets():
+    manager = ConnectionManager()
+    socket = FakeWebSocket()
+    await room_manager.connect(socket, "room", "user", "revoked-session")
+    try:
+        await manager.invalidate_session("revoked-session")
+        assert socket.closed == 1008
+        await room_manager.publish_room({"id": "room", "members": [{"id": "user"}]})
+        assert socket.events == []
+    finally:
+        room_manager.disconnect(socket)
