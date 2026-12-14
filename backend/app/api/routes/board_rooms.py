@@ -44,6 +44,11 @@ async def list_rooms(game_type: BoardGameType, db: DbSession, user: CurrentUser)
     return {"rooms": await board_rooms.list_rooms(db, game_type)}
 
 
+@router.get("/active")
+async def active_rooms(db: DbSession, user: CurrentUser):
+    return {"rooms": await board_rooms.list_active_rooms(db)}
+
+
 @router.post("", status_code=201, dependencies=[Depends(rate_limit("room-create", 20, 60))])
 async def create_room(body: CreateRoom, db: DbSession, user: CurrentUser):
     enforce_limit(f"room-create-user:{user.id}", 10, 60)

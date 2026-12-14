@@ -268,6 +268,7 @@ export type FeedEvent =
       userId: string;
     }
   | { type: "notification.created"; unreadCount: number }
+  | { type: "room.activity" }
   | { type: "presence.changed"; userId: string; online: boolean };
 
 export type NewPostInput = {

@@ -9,6 +9,7 @@ import { useI18n } from "@/i18n/i18n-provider";
 import { boardRoomsApi, type BoardRoom, type RoomSummary } from "@/lib/api/board-rooms";
 import { ApiError } from "@/lib/api/client";
 import type { BoardGameApiType } from "@/lib/api/community";
+import { formatRoomTime, roomClockValues } from "@/lib/games/room-clock";
 import { toggleRoomFullscreen, type RoomFullscreen } from "@/lib/games/room-fullscreen";
 import { roomSessionKey } from "@/lib/games/room-session";
 import { CaroMark, ChessPiece, describePiece, XiangqiPiece } from "./board-pieces";
@@ -45,7 +46,7 @@ export function BoardRoomsPanel({
   const [selectedCell, setSelectedCell] = useState<[number, number] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [clock, setClock] = useState<{ turnSeconds: number | null; matchSeconds: number | null }>({ turnSeconds: null, matchSeconds: null });
   const [restoreStatus, setRestoreStatus] = useState<"loading" | "failed" | "idle">("loading");
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [fullscreen, setFullscreen] = useState<RoomFullscreen>(null);
@@ -178,17 +179,17 @@ export function BoardRoomsPanel({
   }, [room?.id, restoreStatus, onRoomChange]);
 
   useEffect(() => {
-    if (!room?.turnDeadline || !room.serverTime) {
-      setSecondsLeft(null);
+    if (!room?.serverTime) {
+      setClock({ turnSeconds: null, matchSeconds: null });
       return;
     }
-    const remaining = Date.parse(room.turnDeadline) - Date.parse(room.serverTime);
-    const started = Date.now();
-    const update = () => setSecondsLeft(Math.max(0, Math.ceil((remaining - (Date.now() - started)) / 1000)));
+    const { turnDeadline, matchStartedAt, matchEndedAt, serverTime } = room;
+    const started = performance.now();
+    const update = () => setClock(roomClockValues(turnDeadline, matchStartedAt, matchEndedAt, serverTime, performance.now() - started));
     update();
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
-  }, [room?.turnDeadline, room?.serverTime]);
+  }, [room?.turnDeadline, room?.matchStartedAt, room?.matchEndedAt, room?.serverTime]);
 
   useEffect(() => {
     if (!room?.state || !room.state.terminal) {
@@ -634,13 +635,14 @@ export function BoardRoomsPanel({
                     ? t("community.games.rooms.currentTurn", { name: turnName })
                     : t("community.games.rooms.waiting")}
               </p>
-              {active && secondsLeft !== null ? (
-                <p className={`board-room-clock${secondsLeft <= 60 ? " is-low" : ""}`}>
-                  {t("community.games.rooms.timeLeft", {
-                    time: `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`,
+              {active && clock.turnSeconds !== null ? (
+                <p className={`board-room-clock${clock.turnSeconds <= 30 ? " is-low" : ""}`} role="timer">
+                  {t(clock.turnSeconds <= 30 ? "community.games.rooms.graceTime" : "community.games.rooms.timeLeft", {
+                    time: formatRoomTime(clock.turnSeconds <= 30 ? clock.turnSeconds : clock.turnSeconds - 30),
                   })}
                 </p>
               ) : null}
+              {clock.matchSeconds !== null ? <p className="board-room-clock" role="timer">{t("community.games.rooms.matchTime", { time: formatRoomTime(clock.matchSeconds) })}</p> : null}
               {finished && room.endReason === "timeout" ? <p className="board-room-timeout">{t("community.games.rooms.timeout")}</p> : null}
               <div className={`board-game-surface board-game-surface-${gameType}`}>
                 <div

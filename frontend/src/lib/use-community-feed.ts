@@ -63,6 +63,7 @@ function applyEvent(
     case "comment.reaction":
     case "notification.created":
     case "presence.changed":
+    case "room.activity":
       return posts;
   }
 }

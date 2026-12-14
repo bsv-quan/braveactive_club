@@ -98,4 +98,4 @@ async def test_legacy_game_gets_deadline_when_next_accessed(room_setup):
     room.data["seats"] = [str(host.id), str(player.id)]
     room.data["state"] = board_games.create_game("chess")
     result = await board_rooms.room_action(db, room.id, host, "heartbeat", {})
-    assert datetime.fromisoformat(result["turnDeadline"]) == now + timedelta(minutes=10)
+    assert datetime.fromisoformat(result["turnDeadline"]) == now + timedelta(seconds=90)

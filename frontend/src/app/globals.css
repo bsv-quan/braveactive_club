@@ -3232,6 +3232,17 @@ button.post-category-tag:focus-visible { outline: 2px solid var(--cat-accent); o
 .arcade-zone-cta-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border: 1px solid color-mix(in oklab, var(--primary-solid) 32%, var(--border-color)); border-radius: 10px; background: color-mix(in oklab, var(--primary-solid) 9%, var(--bg-card)); color: var(--primary-solid); font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease; }
 .arcade-zone-cta-btn:hover { border-color: var(--primary-solid); background: var(--primary-solid); color: #fff; }
 :is(.dark, :root[data-theme="dark"]) .arcade-zone-cta-btn:hover { color: #0f1419; }
+.arcade-live-rooms { margin-bottom: 24px; padding: 18px; border: 1px solid var(--border-color); border-radius: 18px; background: var(--bg-card); color: var(--text-primary); }
+.arcade-live-rooms-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.arcade-live-rooms-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; }
+.arcade-live-rooms > p { margin: 14px 0 0; color: var(--text-secondary); font-size: 13px; }
+.arcade-live-rooms > p[role="alert"] { color: var(--game-error-text); }
+.arcade-live-room-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 10px; margin-top: 14px; }
+.arcade-live-room-list article { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--border-color); border-radius: 14px; }
+.arcade-live-room-list article > div { display: grid; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.arcade-live-room-list article span:not(.arcade-live-badge), .arcade-live-room-list article small { color: var(--text-secondary); font-size: 12px; }
+.arcade-live-badge { width: fit-content; color: var(--game-error-text); font-size: 10px; font-weight: 850; letter-spacing: .05em; }
+.arcade-live-room-list button { flex-shrink: 0; }
 
 .arcade-lobby-hall-preview { display: grid; gap: 14px; padding: 20px 22px; border: 1px solid var(--border-color); border-radius: 18px; background: var(--bg-card); box-shadow: 0 4px 16px rgba(20, 25, 35, .04); }
 .arcade-lobby-hall-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
