@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Flag, LoaderCircle, LockKeyhole, LogOut, MessageCircle, RefreshCw, Send, UserPlus, Users, X } from "lucide-react";
+import { Flag, LoaderCircle, LockKeyhole, LogOut, Maximize2, MessageCircle, Minimize2, RefreshCw, Send, UserPlus, Users, X } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useDialog } from "@/components/ui/confirm-dialog";
 import { PasswordField, TextField } from "@/components/ui/form-controls";
@@ -9,6 +9,7 @@ import { useI18n } from "@/i18n/i18n-provider";
 import { boardRoomsApi, type BoardRoom, type RoomSummary } from "@/lib/api/board-rooms";
 import { ApiError } from "@/lib/api/client";
 import type { BoardGameApiType } from "@/lib/api/community";
+import { toggleRoomFullscreen, type RoomFullscreen } from "@/lib/games/room-fullscreen";
 import { roomSessionKey } from "@/lib/games/room-session";
 import { CaroMark, ChessPiece, describePiece, XiangqiPiece } from "./board-pieces";
 
@@ -47,8 +48,54 @@ export function BoardRoomsPanel({
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [restoreStatus, setRestoreStatus] = useState<"loading" | "failed" | "idle">("loading");
   const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [fullscreen, setFullscreen] = useState<RoomFullscreen>(null);
   const completedRef = useRef(false);
   const roomRequestInFlight = useRef(false);
+  const roomViewRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const messages = messagesRef.current;
+    if (messages) messages.scrollTop = messages.scrollHeight;
+  }, [room?.id, room?.messages[room.messages.length - 1]?.id, fullscreen]);
+
+  useEffect(() => {
+    function syncFullscreen() {
+      if (!roomViewRef.current || document.fullscreenElement !== roomViewRef.current) {
+        setFullscreen((current) => current === "native" ? null : current);
+      }
+    }
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+
+  useEffect(() => {
+    if (!room) setFullscreen(null);
+  }, [room]);
+
+  useEffect(() => {
+    if (fullscreen !== "viewport") return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) setFullscreen(null);
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [fullscreen]);
+
+  async function toggleFullscreen() {
+    if (!roomViewRef.current) return;
+    try {
+      setFullscreen(await toggleRoomFullscreen(roomViewRef.current, document, fullscreen));
+    } catch (error) {
+      console.error("Could not change room fullscreen", error);
+      setError(t("community.games.rooms.fullscreenError"));
+    }
+  }
 
   function rememberRoom(roomId: string | null) {
     if (!user) return;
@@ -489,13 +536,17 @@ export function BoardRoomsPanel({
   })?.name;
 
   return (
-    <div className="board-room-play">
+    <div ref={roomViewRef} className={`board-room-play${fullscreen ? " is-fullscreen" : ""}${fullscreen === "viewport" ? " is-viewport-fullscreen" : ""}`}>
       <header className="board-room-header">
         <div>
           <span>{t("community.games.rooms.title")}</span>
           <h2>{room.name}</h2>
         </div>
         <div>
+          <button type="button" className="board-room-fullscreen-toggle" onClick={() => void toggleFullscreen()} aria-pressed={Boolean(fullscreen)}>
+            {fullscreen ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+            {t(fullscreen ? "community.games.rooms.exitFullscreen" : "community.games.rooms.enterFullscreen")}
+          </button>
           {room.hostId === user?.id ? (
             <button type="button" className="community-quiz-secondary" onClick={() => void closeRoom()}><X size={15} /> {t("community.games.rooms.close")}</button>
           ) : null}
@@ -653,10 +704,10 @@ export function BoardRoomsPanel({
 
         <aside className="board-room-chat">
           <h3><MessageCircle size={15} /> {t("community.games.rooms.chat")}</h3>
-          <div className="board-room-messages">
+          <div ref={messagesRef} className="board-room-messages">
             {room.messages.length === 0 ? <p>{t("community.games.rooms.chatEmpty")}</p> : null}
             {room.messages.map((message) => (
-              <div key={message.id}>
+              <div className={message.authorId === user?.id ? "is-own" : "is-other"} key={message.id}>
                 <strong>{message.authorName}</strong>
                 <p>{message.message}</p>
               </div>

@@ -150,6 +150,8 @@ flowchart TD
 - **Thời gian lượt PvP**: Mỗi lượt có 10 phút theo đồng hồ server; hết giờ bị xử thua. Nước đi hợp lệ hoặc bỏ lượt đặt lại thời gian cho đối thủ. Ván cũ chưa có hạn được cấp 10 phút khi truy cập lại; chơi với máy không giới hạn lượt.
 - **Realtime phòng**: WebSocket `/ws/rooms/{id}` chỉ nhận thành viên đã xác thực; server đẩy trạng thái bàn cờ và chat sau khi lưu. Khi kết nối lại, client nhận snapshot mới; heartbeat HTTP duy trì presence và dự phòng khi socket gián đoạn. Reverse proxy cần chuyển tiếp cả `/ws/feed` và `/ws/rooms/` đến backend.
 - **Khôi phục sau tải lại**: Tab trình duyệt lưu mã phòng theo tài khoản và trò chơi, không lưu mật khẩu. Khi tải lại, server kiểm tra thành viên qua heartbeat; nếu presence đã hết hạn hoặc phòng đóng thì cần vào phòng lại.
+- **Toàn màn hình**: Phòng PvP có chế độ bàn cờ lớn, kèm danh sách thành viên và chat; trên màn hình hẹp các bảng chuyển xuống dưới. Trình duyệt không hỗ trợ Fullscreen API dùng chế độ phủ khung trình duyệt; dùng Escape hoặc nút thu nhỏ để thoát.
+- **Chat phòng**: Tự cuộn đến tin mới nhất; tin của mình nằm bên phải, tin thành viên khác nằm bên trái.
 - **Check-in & Leaderboard**: Hoàn thành ván chơi tự động check-in ngày (giờ VN) để tích lũy streak. Điểm & bảng xếp hạng tuần/tháng được tính riêng cho từng game; Guest chỉ lưu cục bộ trên trình duyệt và không vào BXH.
 
 ### Flow 6: Thư viện tập luyện (`/training`)

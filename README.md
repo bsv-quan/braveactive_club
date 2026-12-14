@@ -66,6 +66,9 @@ Room members receive board and chat updates over an authenticated room-specific 
 
 Refreshing the same browser tab restores its room while the member's presence is still valid. The tab stores only the room ID, scoped to the signed-in user and game; the server verifies membership again and no room password is saved. After the presence lease expires or the room closes, the member must rejoin instead.
 
+PvP rooms offer a full-screen board with the player list and chat alongside it. On narrow screens the panels move below the board. Browsers without the Fullscreen API use an in-page full-viewport view instead; Escape or the exit button returns to the normal layout.
+Chat scrolls to the newest message automatically, with your messages on the right and other members' messages on the left.
+
 The scheduler's persistent state is created by Alembic migration `0015_ai_post_schedule`; Docker Compose and `scripts/run.sh` apply migrations on startup. See [AI_PIPELINES.md](./AI_PIPELINES.md) for the current feed inventory, freshness rules, slot persistence and failure handling.
 
 Create the initial admin after the backend is healthy:
