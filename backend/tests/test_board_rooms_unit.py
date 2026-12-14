@@ -90,3 +90,12 @@ async def test_room_requires_correct_password_and_hides_hash(room_setup):
     result = await board_rooms.join_room(db, room.id, "secret", newcomer)
     assert any(member["id"] == str(newcomer.id) for member in result["members"])
     assert "password_hash" not in result and "password" not in result
+
+
+async def test_legacy_game_gets_deadline_when_next_accessed(room_setup):
+    now, users, room, db = room_setup
+    host, player = users[:2]
+    room.data["seats"] = [str(host.id), str(player.id)]
+    room.data["state"] = board_games.create_game("chess")
+    result = await board_rooms.room_action(db, room.id, host, "heartbeat", {})
+    assert datetime.fromisoformat(result["turnDeadline"]) == now + timedelta(minutes=10)

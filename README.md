@@ -60,7 +60,11 @@ Completing an AI Word Search awards 100 points on easy, 250 on medium or 500 on 
 
 Signed-in members can also create password-protected PvP rooms for chess, xiangqi, Go and caro. Two seated players must each confirm readiness; other members can watch and chat. Each room hosts one game at a time and can start another after it ends. The winner earns 100 Arcade points, a draw awards 50 each, and a loss awards zero; both players check in, including on forfeits or disconnects. Repeat matches are not capped. Presence expires after 120 seconds: a disconnected player forfeits, and host ownership passes to another member. The last departure closes the room. A host may force-close it: a playing host forfeits, while a watching host cancels the game without points or check-in.
 
+Each PvP turn has a server-enforced ten-minute deadline; a player who runs out of time forfeits. The deadline resets after every valid move, including a pass. Existing games without a deadline receive a fresh ten-minute turn when next accessed. Bot games have no turn deadline.
+
 Room members receive board and chat updates over an authenticated room-specific WebSocket. The server sends a fresh snapshot after connecting or reconnecting; HTTP heartbeats keep presence alive and provide a fallback while the socket reconnects. Both room sockets and the community feed use the single backend worker's in-memory connection manager.
+
+Refreshing the same browser tab restores its room while the member's presence is still valid. The tab stores only the room ID, scoped to the signed-in user and game; the server verifies membership again and no room password is saved. After the presence lease expires or the room closes, the member must rejoin instead.
 
 The scheduler's persistent state is created by Alembic migration `0015_ai_post_schedule`; Docker Compose and `scripts/run.sh` apply migrations on startup. See [AI_PIPELINES.md](./AI_PIPELINES.md) for the current feed inventory, freshness rules, slot persistence and failure handling.
 

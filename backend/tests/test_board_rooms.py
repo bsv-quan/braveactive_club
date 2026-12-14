@@ -1,6 +1,7 @@
 import uuid
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -113,6 +114,106 @@ async def test_ready_resets_when_seat_changes_and_host_transfers(client):
     assert room["hostId"] == room["members"][0]["id"]
     assert (await action(client, room_id, guest, "leave")).json() == {"left": True}
     assert (await action(client, room_id, guest, "heartbeat")).status_code == 404
+
+
+async def test_turn_deadline_resets_only_after_a_legal_move(client, monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(board_rooms, "_now", lambda: now)
+    host = await member(client, "host@bravesoft.com.vn", "Host")
+    room_id = (await client.post(
+        "/api/games/rooms", headers=use_member(client, host),
+        json={"gameType": "chess", "name": "Room", "password": "secret"},
+    )).json()["room"]["id"]
+    guest = await member(client, "guest@bravesoft.com.vn", "Guest")
+    await client.post(f"/api/games/rooms/{room_id}/join", headers=use_member(client, guest), json={"password": "secret"})
+    await action(client, room_id, host, "seat", {"seat": 0})
+    await action(client, room_id, guest, "seat", {"seat": 1})
+    await action(client, room_id, host, "start")
+    started = (await action(client, room_id, guest, "start")).json()
+    assert datetime.fromisoformat(started["turnDeadline"]) == now + timedelta(minutes=10)
+
+    now += timedelta(seconds=30)
+    assert (await action(client, room_id, host, "move", {"move": {}})).status_code == 400
+    unchanged = (await action(client, room_id, guest, "heartbeat")).json()
+    assert unchanged["turnDeadline"] == started["turnDeadline"]
+    moved = (await action(client, room_id, host, "move", {"move": {"from": [6, 4], "to": [4, 4]}})).json()
+    assert datetime.fromisoformat(moved["turnDeadline"]) == now + timedelta(minutes=10)
+    assert moved["state"]["turn"] == "black"
+    now += timedelta(minutes=10)
+    async with SessionFactory() as db:
+        room = await db.get(BoardRoom, uuid.UUID(room_id))
+        data = deepcopy(room.data)
+        for member_data in data["members"]:
+            member_data["seenAt"] = now.isoformat()
+        room.data = data
+        await db.commit()
+    timed_out = (await action(client, room_id, host, "heartbeat")).json()
+    assert timed_out["state"]["winner"] == "white"
+    assert timed_out["endReason"] == "timeout"
+
+
+async def test_go_pass_starts_opponents_timer(client, monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(board_rooms, "_now", lambda: now)
+    host = await member(client, "host@bravesoft.com.vn", "Host")
+    room_id = (await client.post(
+        "/api/games/rooms", headers=use_member(client, host),
+        json={"gameType": "go", "name": "Room", "password": "secret"},
+    )).json()["room"]["id"]
+    guest = await member(client, "guest@bravesoft.com.vn", "Guest")
+    await client.post(f"/api/games/rooms/{room_id}/join", headers=use_member(client, guest), json={"password": "secret"})
+    await action(client, room_id, host, "seat", {"seat": 0})
+    await action(client, room_id, guest, "seat", {"seat": 1})
+    await action(client, room_id, host, "start")
+    await action(client, room_id, guest, "start")
+    now += timedelta(seconds=30)
+    result = (await action(client, room_id, host, "move", {"move": {"pass": True}})).json()
+    assert result["state"]["turn"] == "white"
+    assert datetime.fromisoformat(result["turnDeadline"]) == now + timedelta(minutes=10)
+
+
+@pytest.mark.parametrize("trigger", ["move", "chat", "cleanup"])
+async def test_turn_timeout_is_persisted_scored_and_broadcast(client, monkeypatch, trigger):
+    host = await member(client, "host@bravesoft.com.vn", "Host")
+    room_id = (await client.post(
+        "/api/games/rooms", headers=use_member(client, host),
+        json={"gameType": "chess", "name": "Room", "password": "secret"},
+    )).json()["room"]["id"]
+    guest = await member(client, "guest@bravesoft.com.vn", "Guest")
+    await client.post(f"/api/games/rooms/{room_id}/join", headers=use_member(client, guest), json={"password": "secret"})
+    await action(client, room_id, host, "seat", {"seat": 0})
+    await action(client, room_id, guest, "seat", {"seat": 1})
+    await action(client, room_id, host, "start")
+    await action(client, room_id, guest, "start")
+    async with SessionFactory() as db:
+        room = await db.get(BoardRoom, uuid.UUID(room_id))
+        data = deepcopy(room.data)
+        data["turnDeadline"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        room.data = data
+        await db.commit()
+
+    publish = AsyncMock()
+    monkeypatch.setattr(room_manager, "publish_room", publish)
+    if trigger == "cleanup":
+        async with SessionFactory() as db:
+            await board_rooms.cleanup_rooms(db)
+    else:
+        response = await action(client, room_id, host, trigger, {
+            "move": {"from": [6, 4], "to": [4, 4]},
+        } if trigger == "move" else {"message": "Time's up"})
+        assert response.status_code == (409 if trigger == "move" else 200)
+        if trigger == "chat":
+            assert response.json()["messages"][-1]["message"] == "Time's up"
+
+    assert any(call.args[0]["endReason"] == "timeout" for call in publish.await_args_list)
+    result = (await action(client, room_id, guest, "heartbeat")).json()
+    assert result["state"]["winner"] == "black"
+    assert result["endReason"] == "timeout"
+    assert result["turnDeadline"] is None
+    assert result["seats"] == [None, None]
+    async with SessionFactory() as db:
+        rows = (await db.execute(select(User.display_name, GameRound.score).join(GameRound).order_by(User.display_name))).all()
+        assert rows == [("Guest", 100), ("Host", 0)]
 
 
 @pytest.mark.parametrize("host_plays", [True, False])

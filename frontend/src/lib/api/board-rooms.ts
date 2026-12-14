@@ -16,6 +16,9 @@ export type BoardRoom = {
   messages: { id: string; authorId: string; authorName: string; message: string; createdAt: string }[];
   vote: { creatorId: string; targetId: string; votes: Record<string, boolean>; expiresAt: string } | null;
   revision: number;
+  turnDeadline: string | null;
+  endReason: "timeout" | null;
+  serverTime: string;
 };
 export type RoomSummary = { id: string; name: string; memberCount: number };
 export type RoomAction = "heartbeat" | "close" | "leave" | "seat" | "start" | "move" | "surrender" | "chat" | "start_vote" | "vote";
