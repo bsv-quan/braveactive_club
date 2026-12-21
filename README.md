@@ -150,6 +150,54 @@ This deployment assumes a VPS with SSH, Node.js, Python, PostgreSQL, HTTPS, and 
 4. Run `bash scripts/run.sh` under a process supervisor such as systemd or Supervisor, configured to restart on failure and stop the process group. The script builds Next.js, applies Alembic migrations and starts one backend worker and one frontend process in the foreground. Configure the supervisor and TLS reverse proxy according to your cPanel server setup.
 5. Only set `TRUST_PROXY_HEADERS=true` behind a trusted proxy that overwrites forwarded headers. Back up PostgreSQL and `backend/uploads`; retain `backend/logs` according to your operational policy.
 
+### PM2 deployment example
+
+The following is an alternative to the supervisor setup above for a server with the checkout at `/home/braveactivedev/braveactive_club`, a Python environment at `backend/venv`, and a trusted shell-compatible configuration file at `backend/.env`. Install the application dependencies and PM2 first. Run these commands as the service user; do not run the same services under systemd or another supervisor at the same time. This example does not apply database migrations automatically; apply any required migrations separately before starting the updated backend.
+
+Check `pm2 list` first. The start commands below are for processes that do not already exist:
+
+```bash
+(
+  set -e
+  cd /home/braveactivedev/braveactive_club/backend
+  set -a
+  source .env
+  set +a
+  pm2 start ./venv/bin/uvicorn --name braveactive-api --interpreter none -- app.main:app --host 127.0.0.1 --port 8008
+)
+```
+
+For an existing backend, use `pm2 restart braveactive-api` instead. If `backend/.env` changed, reload it before restarting:
+
+```bash
+(
+  set -e
+  cd /home/braveactivedev/braveactive_club/backend
+  set -a
+  source .env
+  set +a
+  pm2 restart braveactive-api --update-env
+)
+```
+
+Build and start the frontend. If `braveactive-frontend` already exists, run `pm2 delete braveactive-frontend` before the `pm2 start` command below.
+
+```bash
+(
+  set -e
+  cd /home/braveactivedev/braveactive_club/frontend
+  BACKEND_URL=http://127.0.0.1:8008 NEXT_PUBLIC_WS_URL=wss://braveactive.dev.bravesoft.vn/ws/feed npm run build
+  mkdir -p .next/standalone/public .next/standalone/.next/static
+  if [ -d public ]; then cp -R public/. .next/standalone/public/; fi
+  cp -R .next/static/. .next/standalone/.next/static/
+  HOSTNAME=127.0.0.1 PORT=3003 pm2 start .next/standalone/server.js --name braveactive-frontend
+)
+```
+
+Replace the domain and paths when deploying elsewhere. Rebuild after changing either build URL. Configure the HTTPS reverse proxy to forward `/ws/` to `127.0.0.1:8008` with WebSocket upgrades and all other routes to `127.0.0.1:3003`, preserving the original `Origin` header. Keep exactly one backend worker.
+
+Check `pm2 status`, `pm2 logs`, `curl -fsS http://127.0.0.1:8008/health`, and `curl -fsSI http://127.0.0.1:3003`. Once both services are healthy, run `pm2 save`. To restore them after reboot, run `pm2 startup` and follow its printed instructions. PM2's saved process configuration may contain environment values, so restrict access to the service user's PM2 files.
+
 ### Automatic deployment with GitHub Actions
 
 The workflow in `.github/workflows/deploy.yml` deploys pushes to `main` (including merged pull requests). Direct pushes to `main` also deploy; protect the branch if deployments must only come from reviewed pull requests. A manual run is available from the Actions tab. Deployments use the Git commit that triggered the workflow and are serialized.
